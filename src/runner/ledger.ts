@@ -25,6 +25,8 @@ import type {
   ParsedLeadConfirmation,
   ParsedVerificationItem,
   ProposerFixQueueEntry,
+  ReportCrossReviewIssueResolution,
+  ReportCrossReviewSummary,
   ReportVerificationSummary,
   ReviewerSlotId,
   ReviewVerdict,
@@ -39,6 +41,7 @@ import {
 import {
   normalizeLeadRejectionCategory,
   parseFixSummaryMarkdown,
+  parseReviewCrossReviewBlock,
   parseReviewVerificationBlock,
   readCoordinatorDecision,
   readLeadConfirmationReport,
@@ -887,6 +890,7 @@ export type ReconcileLedgerReportInput = {
   parsed: boolean
   findings: CrStructuredFinding[]
   verification?: ReportVerificationSummary
+  crossReview?: ReportCrossReviewSummary
 }
 
 export type ReconcileLedgerFixInput = {
@@ -1379,6 +1383,144 @@ export function buildOrReconcileFindingsLedger(input: BuildOrReconcileLedgerInpu
     leadConfirmationStatus = input.leadConfirmationRequired ? 'pending' : 'skipped'
   }
 
+  // 2.6. Apply conservative (fail-closed) peer cross-review issueResolutions when no Lead Reviewer is active.
+  //      Strictly preserves any user decision (actor === 'user') and never silently drops or downgrades blockers.
+  if (!activeLeadSlot) {
+    const crossReports = input.reports.filter(r => r.crossReview?.parsed === true)
+    const crossSlots = crossReports.map(r => r.slotId)
+    const votesByIssue = new Map<string, Map<ReviewerSlotId, ReportCrossReviewIssueResolution>>()
+    for (const rep of crossReports) {
+      const resolutions = rep.crossReview?.issueResolutions
+      if (!Array.isArray(resolutions) || resolutions.length === 0) continue
+      for (const res of resolutions) {
+        if (!res.issueId || !entriesById.has(res.issueId)) continue
+        let slotMap = votesByIssue.get(res.issueId)
+        if (!slotMap) {
+          slotMap = new Map()
+          votesByIssue.set(res.issueId, slotMap)
+        }
+        slotMap.set(rep.slotId, res)
+      }
+    }
+    if (votesByIssue.size > 0) {
+      const combineNotes = (items: Array<[ReviewerSlotId, ReportCrossReviewIssueResolution]>, field: 'reason' | 'evidence', maxLen: number): string | undefined => {
+        const parts = items
+          .map(([, r]) => (typeof r[field] === 'string' ? r[field]!.trim() : ''))
+          .filter(Boolean)
+        if (parts.length === 0) return undefined
+        return Array.from(new Set(parts)).join(' | ').slice(0, maxLen)
+      }
+      for (const [issueId, slotVotes] of votesByIssue.entries()) {
+        const entry = entriesById.get(issueId)
+        if (!entry) continue
+        if (entry.validityActor === 'user' || entry.dispositionActor === 'user') continue
+        if (entry.leadDecision) continue
+        const voteList = Array.from(slotVotes.entries())
+        if (voteList.length === 0) continue
+        const proposers = Array.from(new Set((entry.sources || []).filter(s => isValidReviewerSlotId(s))))
+        const confirmVotes = voteList.filter(([, r]) => r.stance === 'confirm')
+        const disputeVotes = voteList.filter(([, r]) => r.stance === 'dispute')
+        const withdrawVotes = voteList.filter(([, r]) => r.stance === 'withdraw')
+        const downgradeVotes = voteList.filter(([, r]) => r.stance === 'downgrade')
+
+        // Rule 1 (Withdraw): ONLY when ALL original proposers explicitly vote `withdraw` with non-empty `evidence`
+        // AND no reviewer in this round votes `confirm`.
+        const allProposersWithdrawWithEvidence =
+          proposers.length > 0 &&
+          confirmVotes.length === 0 &&
+          proposers.every((p) => {
+            const v = slotVotes.get(p)
+            return Boolean(v && v.stance === 'withdraw' && typeof v.evidence === 'string' && v.evidence.trim().length > 0)
+          })
+        if (allProposersWithdrawWithEvidence) {
+          const combinedEvidence = combineNotes(withdrawVotes, 'evidence', 500)
+          const combinedReason = combineNotes(withdrawVotes, 'reason', 400) || 'Withdrawn with evidence during peer cross-review'
+          setValidity(entry, 'rejected', 'reviewer', nowIso, combinedReason, combinedEvidence)
+          entry.withdrawnWithEvidence = true
+          continue
+        }
+
+        // Rule 2 (Unanimous Downgrade): ALL original proposers AND all peers voting on the item unanimously vote
+        // `downgrade` with a valid strictly lower severity and non-empty evidence/reason.
+        const baselineSev = entry.originalSeverity ?? entry.severity
+        const allUnanimousDowngrade =
+          proposers.length > 0 &&
+          downgradeVotes.length === voteList.length &&
+          proposers.every(p => slotVotes.get(p)?.stance === 'downgrade') &&
+          voteList.every(([, r]) =>
+            Boolean(
+              r.severity &&
+              SEVERITY_RANK[r.severity] > SEVERITY_RANK[baselineSev] &&
+              ((typeof r.evidence === 'string' && r.evidence.trim().length > 0) ||
+                (typeof r.reason === 'string' && r.reason.trim().length > 0))
+            )
+          )
+        if (allUnanimousDowngrade) {
+          // Conservative: pick the most severe (minimum SEVERITY_RANK) among the unanimously voted lower severities.
+          let targetSev = voteList[0][1].severity!
+          for (const [, r] of voteList) {
+            if (r.severity && SEVERITY_RANK[r.severity] < SEVERITY_RANK[targetSev]) {
+              targetSev = r.severity
+            }
+          }
+          if (targetSev !== baselineSev) {
+            entry.originalSeverity = baselineSev
+            entry.severity = targetSev
+          }
+          if (!isBlockingSeverity(entry.severity)) delete entry.missingEvidence
+          const combinedEvidence = combineNotes(downgradeVotes, 'evidence', 500)
+          const combinedReason =
+            combineNotes(downgradeVotes, 'reason', 400) ||
+            `Unanimously downgraded to ${targetSev} during peer cross-review`
+          if (entry.validity !== 'confirmed') {
+            setValidity(entry, 'confirmed', 'reviewer', nowIso, combinedReason, combinedEvidence)
+            delete entry.withdrawnWithEvidence
+          } else {
+            entry.validityActor = 'reviewer'
+            entry.validityReason = combinedReason
+            entry.validityUpdatedAt = nowIso
+            if (combinedEvidence) entry.counterEvidence = combinedEvidence
+            entry.history.push({
+              field: 'validity',
+              from: entry.validity,
+              to: 'confirmed',
+              actor: 'reviewer',
+              reason: combinedReason,
+              at: nowIso
+            })
+          }
+          continue
+        }
+
+        // Rule 3 (Unanimous Confirm): all participating cross-reviewers (>= 2) unanimously vote `confirm`.
+        const allParticipatingConfirm =
+          crossSlots.length >= 2 &&
+          crossSlots.every(s => slotVotes.get(s)?.stance === 'confirm')
+        if (allParticipatingConfirm) {
+          const combinedEvidence = combineNotes(confirmVotes, 'evidence', 500)
+          const combinedReason = combineNotes(confirmVotes, 'reason', 400) || 'Confirmed unanimously during peer cross-review'
+          setValidity(entry, 'confirmed', 'reviewer', nowIso, combinedReason, combinedEvidence)
+          delete entry.withdrawnWithEvidence
+          continue
+        }
+
+        // Rule 4 (Disagreement / Mixed Votes): fail-closed — keep severity intact and mark `disputed` for owner decision.
+        // Note: a sole proposer voting `withdraw` WITHOUT evidence (and no peer opposing) stays `pending` (strictly open/blocking).
+        const distinctStances = new Set(voteList.map(([, r]) => r.stance))
+        const hasNonProposerChallenge = voteList.some(
+          ([slot, r]) => !proposers.includes(slot) && (r.stance === 'dispute' || r.stance === 'withdraw' || r.stance === 'downgrade')
+        )
+        if (disputeVotes.length > 0 || distinctStances.size >= 2 || hasNonProposerChallenge) {
+          const reasonSrc = disputeVotes.length > 0 ? disputeVotes : voteList
+          const combinedEvidence = combineNotes(reasonSrc, 'evidence', 500)
+          const combinedReason = combineNotes(reasonSrc, 'reason', 400) || 'Peers disagreed on this finding during cross-review'
+          setValidity(entry, 'disputed', 'reviewer', nowIso, combinedReason, combinedEvidence)
+          delete entry.withdrawnWithEvidence
+        }
+      }
+    }
+  }
+
   // 3. Apply per-item fix-summary / coordinator-decision dispositions for the current round.
   //    Strictly preserve any user decision (actor === 'user').
   if (Array.isArray(input.fixes)) {
@@ -1619,6 +1761,8 @@ export function buildOrReconcileFindingsLedger(input: BuildOrReconcileLedgerInpu
       prev.validity === entry.validity &&
       prev.disposition === entry.disposition &&
       prev.verification === entry.verification &&
+      prev.severity === entry.severity &&
+      prev.originalSeverity === entry.originalSeverity &&
       prev.history.length > 0
     ) {
       entry.history = structuredClone(prev.history)
@@ -1831,11 +1975,14 @@ export function collectRunLedgerInputs(
     const raw = readTextPrefix(item.reportPath, MAX_REPORT_PARSE_BYTES)
     if (!raw) continue
     const findings = extractStructuredFindings(raw, slotId, run.workspacePath)
-    // In intra-round Architecture Mode, merge any newly surfaced findings from <slot>-cross-review.md
+    // In intra-round peer cross-review, merge any newly surfaced findings & parse cross-review resolutions from <slot>-cross-review.md
+    let crossReview: ReportCrossReviewSummary | undefined = item.crossReview
     const crossPath = item.crossReviewReportPath || path.join(activeArtifactDir, `${slotId}-cross-review.md`)
     if (crossPath !== item.reportPath && fs.lstatSync(crossPath, { throwIfNoEntry: false })?.isFile()) {
       const crossRaw = readTextPrefix(crossPath, MAX_REPORT_PARSE_BYTES)
       if (crossRaw) {
+        const parsedCross = parseReviewCrossReviewBlock(crossRaw)
+        if (parsedCross) crossReview = parsedCross
         const crossFindings = extractStructuredFindings(crossRaw, slotId, run.workspacePath)
         const existingKeys = new Set(findings.map(f => `${f.severity}|${f.file || ''}|${f.line ?? ''}|${f.title}`))
         for (const cf of crossFindings) {
@@ -1852,7 +1999,8 @@ export function collectRunLedgerInputs(
       slotId,
       parsed: Boolean(item.findings?.parsed),
       findings,
-      ...(verification.present ? { verification } : {})
+      ...(verification.present ? { verification } : {}),
+      ...(crossReview ? { crossReview } : {})
     })
   }
 

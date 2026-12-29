@@ -247,11 +247,53 @@ function parseCrossReviewBlock(markdown) {
         const material = typeof entry.material === 'boolean' ? entry.material : true
         disagreements.push({ topic, material })
       }
-      const hasMaterial = disagreements.some(d => d.material !== false)
+      const normStance = (v) => {
+        if (typeof v !== 'string') return undefined
+        const s = v.trim().toLowerCase()
+        if (s === 'confirm' || s === 'confirmed' || s === 'uphold' || s === 'upheld') return 'confirm'
+        if (s === 'downgrade' || s === 'downgraded') return 'downgrade'
+        if (s === 'withdraw' || s === 'withdrawn' || s === 'retract' || s === 'retracted') return 'withdraw'
+        if (s === 'dispute' || s === 'disputed' || s === 'challenge' || s === 'challenged') return 'dispute'
+        return undefined
+      }
+      const normSev = (v) => {
+        if (typeof v !== 'string') return undefined
+        const s = v.trim().toLowerCase()
+        return (s === 'high' || s === 'medium' || s === 'low' || s === 'info') ? s : undefined
+      }
+      const resById = new Map()
+      const rawRes = Array.isArray(obj.issueResolutions)
+        ? obj.issueResolutions
+        : (Array.isArray(obj.resolutions) ? obj.resolutions : (Array.isArray(obj.findingResolutions) ? obj.findingResolutions : []))
+      for (const entry of rawRes) {
+        if (resById.size >= 100) break
+        if (!entry || typeof entry !== 'object' || Array.isArray(entry)) continue
+        const issueId = normalizeIssueId(entry.issueId ?? entry.id)
+        const stance = normStance(entry.stance ?? entry.decision ?? entry.action ?? entry.resolution)
+        if (!issueId || !stance) continue
+        const severity = normSev(entry.severity ?? entry.targetSeverity)
+        const evidence = cleanText(entry.evidence ?? entry.counterEvidence, 500)
+        const reason = cleanText(entry.reason ?? entry.note ?? entry.rationale, 400)
+        resById.set(issueId, {
+          issueId,
+          stance,
+          ...(severity ? { severity } : {}),
+          ...(evidence ? { evidence } : {}),
+          ...(reason ? { reason } : {})
+        })
+      }
+      const issueResolutions = Array.from(resById.values())
+      const hasMaterial = disagreements.some(d => d.material !== false) || issueResolutions.some(r => r.stance === 'dispute')
       let converged
       if (typeof obj.converged === 'boolean') converged = obj.converged && !hasMaterial
       else if (hasMaterial) converged = false
-      parsedResult = { present: true, parsed: true, ...(converged !== undefined ? { converged } : {}), disagreements }
+      parsedResult = {
+        present: true,
+        parsed: true,
+        ...(converged !== undefined ? { converged } : {}),
+        disagreements,
+        ...(issueResolutions.length > 0 ? { issueResolutions } : {})
+      }
     } catch { /* isolated */ }
   }
   if (parsedResult) return parsedResult
@@ -1814,6 +1856,117 @@ if (parsedLead) {
   }
 }
 
+// 2.6. Apply conservative (fail-closed) peer cross-review issueResolutions when no Lead Reviewer is active.
+if (!activeLeadSlot) {
+  const crossReports = reports.filter(r => r.crossReview && r.crossReview.parsed === true)
+  const crossSlots = crossReports.map(r => r.slotId)
+  const votesByIssue = new Map()
+  for (const rep of crossReports) {
+    const resolutions = rep.crossReview && rep.crossReview.issueResolutions
+    if (!Array.isArray(resolutions) || resolutions.length === 0) continue
+    for (const res of resolutions) {
+      if (!res.issueId || !entriesById.has(res.issueId)) continue
+      let slotMap = votesByIssue.get(res.issueId)
+      if (!slotMap) { slotMap = new Map(); votesByIssue.set(res.issueId, slotMap) }
+      slotMap.set(rep.slotId, res)
+    }
+  }
+  if (votesByIssue.size > 0) {
+    const combineNotes = (items, field, maxLen) => {
+      const parts = items.map(([, r]) => (typeof r[field] === 'string' ? r[field].trim() : '')).filter(Boolean)
+      return parts.length > 0 ? Array.from(new Set(parts)).join(' | ').slice(0, maxLen) : undefined
+    }
+    for (const [issueId, slotVotes] of votesByIssue.entries()) {
+      const entry = entriesById.get(issueId)
+      if (!entry) continue
+      if (entry.validityActor === 'user' || entry.dispositionActor === 'user') continue
+      if (entry.leadDecision) continue
+      const voteList = Array.from(slotVotes.entries())
+      if (voteList.length === 0) continue
+      const proposers = Array.from(new Set((entry.sources || []).filter(isValidSlotId)))
+      const confirmVotes = voteList.filter(([, r]) => r.stance === 'confirm')
+      const disputeVotes = voteList.filter(([, r]) => r.stance === 'dispute')
+      const withdrawVotes = voteList.filter(([, r]) => r.stance === 'withdraw')
+      const downgradeVotes = voteList.filter(([, r]) => r.stance === 'downgrade')
+
+      const allProposersWithdrawWithEvidence =
+        proposers.length > 0 &&
+        confirmVotes.length === 0 &&
+        proposers.every((p) => {
+          const v = slotVotes.get(p)
+          return Boolean(v && v.stance === 'withdraw' && typeof v.evidence === 'string' && v.evidence.trim().length > 0)
+        })
+      if (allProposersWithdrawWithEvidence) {
+        const combinedEvidence = combineNotes(withdrawVotes, 'evidence', 500)
+        const combinedReason = combineNotes(withdrawVotes, 'reason', 400) || 'Withdrawn with evidence during peer cross-review'
+        setValidity(entry, 'rejected', 'reviewer', nowIso, combinedReason, combinedEvidence)
+        entry.withdrawnWithEvidence = true
+        continue
+      }
+
+      const baselineSev = entry.originalSeverity || entry.severity
+      const allUnanimousDowngrade =
+        proposers.length > 0 &&
+        downgradeVotes.length === voteList.length &&
+        proposers.every(p => slotVotes.get(p)?.stance === 'downgrade') &&
+        voteList.every(([, r]) =>
+          Boolean(
+            r.severity &&
+            SEVERITY_RANK[r.severity] > SEVERITY_RANK[baselineSev] &&
+            ((typeof r.evidence === 'string' && r.evidence.trim().length > 0) ||
+              (typeof r.reason === 'string' && r.reason.trim().length > 0))
+          )
+        )
+      if (allUnanimousDowngrade) {
+        let targetSev = voteList[0][1].severity
+        for (const [, r] of voteList) {
+          if (r.severity && SEVERITY_RANK[r.severity] < SEVERITY_RANK[targetSev]) targetSev = r.severity
+        }
+        if (targetSev !== baselineSev) {
+          entry.originalSeverity = baselineSev
+          entry.severity = targetSev
+        }
+        if (!isBlocking(entry.severity)) delete entry.missingEvidence
+        const combinedEvidence = combineNotes(downgradeVotes, 'evidence', 500)
+        const combinedReason = combineNotes(downgradeVotes, 'reason', 400) || ('Unanimously downgraded to ' + targetSev + ' during peer cross-review')
+        if (entry.validity !== 'confirmed') {
+          setValidity(entry, 'confirmed', 'reviewer', nowIso, combinedReason, combinedEvidence)
+          delete entry.withdrawnWithEvidence
+        } else {
+          entry.validityActor = 'reviewer'
+          entry.validityReason = combinedReason
+          entry.validityUpdatedAt = nowIso
+          if (combinedEvidence) entry.counterEvidence = combinedEvidence
+          if (!Array.isArray(entry.history)) entry.history = []
+          entry.history.push({ field: 'validity', from: entry.validity, to: 'confirmed', actor: 'reviewer', reason: combinedReason, at: nowIso })
+        }
+        continue
+      }
+
+      const allParticipatingConfirm = crossSlots.length >= 2 && crossSlots.every(s => slotVotes.get(s)?.stance === 'confirm')
+      if (allParticipatingConfirm) {
+        const combinedEvidence = combineNotes(confirmVotes, 'evidence', 500)
+        const combinedReason = combineNotes(confirmVotes, 'reason', 400) || 'Confirmed unanimously during peer cross-review'
+        setValidity(entry, 'confirmed', 'reviewer', nowIso, combinedReason, combinedEvidence)
+        delete entry.withdrawnWithEvidence
+        continue
+      }
+
+      const distinctStances = new Set(voteList.map(([, r]) => r.stance))
+      const hasNonProposerChallenge = voteList.some(
+        ([slot, r]) => !proposers.includes(slot) && (r.stance === 'dispute' || r.stance === 'withdraw' || r.stance === 'downgrade')
+      )
+      if (disputeVotes.length > 0 || distinctStances.size >= 2 || hasNonProposerChallenge) {
+        const reasonSrc = disputeVotes.length > 0 ? disputeVotes : voteList
+        const combinedEvidence = combineNotes(reasonSrc, 'evidence', 500)
+        const combinedReason = combineNotes(reasonSrc, 'reason', 400) || 'Peers disagreed on this finding during cross-review'
+        setValidity(entry, 'disputed', 'reviewer', nowIso, combinedReason, combinedEvidence)
+        delete entry.withdrawnWithEvidence
+      }
+    }
+  }
+}
+
 // 3. Apply per-item fix-summary / coordinator-decision dispositions for the current round (when fixes are enabled).
 if (!isReadOnlyManualContinuation && !isBotHomeOnly && (!isArchitectureMode || effectiveFixVerification)) {
   const currentFixes = collectFixInputs(activeRoundDir, round, fallbackFixerRole)
@@ -2005,6 +2158,8 @@ for (const entry of entriesById.values()) {
     prev.validity === entry.validity &&
     prev.disposition === entry.disposition &&
     prev.verification === entry.verification &&
+    prev.severity === entry.severity &&
+    prev.originalSeverity === entry.originalSeverity &&
     Array.isArray(prev.history) &&
     prev.history.length > 0
   ) {

@@ -609,6 +609,16 @@ export type ReportCrossReviewDisagreement = {
   material?: boolean
 }
 
+export type ReportCrossReviewIssueStance = 'confirm' | 'downgrade' | 'withdraw' | 'dispute'
+
+export type ReportCrossReviewIssueResolution = {
+  issueId: string
+  stance: ReportCrossReviewIssueStance
+  severity?: FindingSeverity
+  evidence?: string
+  reason?: string
+}
+
 export type ReportCrossReviewSummary = {
   present: boolean
   parsed: boolean
@@ -617,6 +627,7 @@ export type ReportCrossReviewSummary = {
   agreements: string[]
   disagreements: ReportCrossReviewDisagreement[]
   additions: string[]
+  issueResolutions?: ReportCrossReviewIssueResolution[]
   simplerAlternative?: string
   falsificationCondition?: string
 }

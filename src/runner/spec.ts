@@ -1146,15 +1146,19 @@ export function buildCoordinatorSpecMarkdown(
           ...(isBotHomeOnly
             ? ['- **Reason**: Bot chat review mode (`bot-home-readonly`) is strictly read-only and single-round (`1 / 1`) to protect Bot Home files — zero edits, zero patches, zero Git writes, and zero Round 2 auto-triggers.']
             : isIntraArchCross
-              ? [`- **Reason**: Auto-fix is OFF (\`autoFix = false\`). Run ONE complete read-only Architecture round (**${round}.1 independent review → ${round}.2 intra-round peer cross-review → ${leadSlot ? `${round}.3 Lead curation` : 'round synthesis'}**), then **PAUSE & STOP** so the owner can inspect results, optionally add notes or make manual edits, and click "Continue to Round ${round + 1}" if desired.`]
+              ? [`- **Reason**: Auto-fix is OFF (\`autoFix = false\`). Run ONE complete read-only ${isArchitecture ? 'Architecture' : isConversationScope ? 'Design / Plan' : 'review'} round (**${round}.1 independent review → ${round}.2 intra-round peer cross-review → final synthesis**), then **PAUSE & STOP** so the owner can inspect results, optionally add notes or make manual edits, and click "Continue to Round ${round + 1}" if desired.`]
               : plan.reason === 'no-origin-session'
                 ? ['- **Reason**: Auto-fix is downgraded to read-only because no reusable original user conversation was detected and fix-with-reviewer is disabled.']
                 : plan.reason === 'non-git'
                   ? ['- **Reason**: Auto-fix is downgraded to read-only because this workspace is not a Git repository (patch rollback protection unavailable).']
-                  : [`- **Reason**: Auto-fix is OFF (\`autoFix = false\`). Complete Round ${round} read-only, then **PAUSE & STOP** so the owner can inspect results and optionally continue to Round ${round + 1} with notes.`]),
+                  : [`- **Reason**: Auto-fix is OFF (\`autoFix = false\`). Complete Round ${round} read-only${leadSlot ? ` (including mandatory Step 2.5 Lead curation & final synthesis by \`${leadSlot}\`, even when 0 blocking or only Low findings are reported)` : ''}, then **PAUSE & STOP** so the owner can inspect results and optionally continue to Round ${round + 1} with notes.`]),
           isArchitecture
             ? '- After this round settles, write one actionable **Architecture Recommendation & Open Decisions** summary in `architecture-brief.md` and pause cleanly.'
-            : '- Collect all reviewer reports and present the consolidated findings directly to the user, then pause cleanly.'
+            : isConversationScope && leadSlot
+              ? `- **Mandatory Lead Synthesis In Read-Only Mode**: Lead Reviewer \`${leadSlot}\` MUST still run Step 2.5 (even when read-only or when 0 blocking / only Low findings remain) to produce ONE authoritative consolidated design review synthesis in \`${LEAD_CONFIRMATION_FILENAME}\`, then pause cleanly.`
+              : leadSlot
+                ? `- **Mandatory Lead Confirmation In Read-Only Mode**: Lead Reviewer \`${leadSlot}\` MUST still run Step 2.5 (even when read-only or when 0 blocking / only Low findings remain) to curate all peer reports into \`${LEAD_CONFIRMATION_FILENAME}\`, then pause cleanly.`
+                : '- Collect all reviewer reports and present the consolidated findings directly to the user, then pause cleanly.'
         ].join('\n')
       ]
     : []
@@ -1508,10 +1512,10 @@ export function buildCoordinatorSpecMarkdown(
         `Peer cross-review runs **inside Round ${round}** right after all Sub-phase ${round}.1 independent reports land (when \`prepare-triage.mjs\` returns \`architectureCrossReview.action === "run-intra-round-cross-review"\`) and **BEFORE** Lead curation or any modification:`,
         `1. Check \`${stopFile}\` first. Atomically update \`${stateFile}\` with \`phase: "cross-reviewing"\`${isArchitecture ? ', `reviewMode: "architecture"`' : ''}, and \`crossReviewDispatches\`.`,
         `2. Write strictly read-only \`${run.reportDir}/spec-cross-<slotId>.md\` for EVERY reviewer in \`${originLineup.join(', ')}\` containing:`,
-        `   - All **peers’** Sub-phase ${round}.1 report paths (\`${run.reportDir}/<peerSlot>-review.md\`) plus \`proposal-brief.md\` if present;`,
-        `   - **Strict O8 Intra-Round Isolation (Sub-phase ${round}.2)**: reviewers MUST read all peers' \`*-review.md\` (${round}.1) reports, and MUST **NEVER** read any sibling reviewer's in-progress \`*-cross-review.md\` or \`spec-cross-*.md\` (${round}.2) file inside \`${run.reportDir}\`;`,
-        `   - Required 4 cross-review sections in ${reportLang}: (1) Agreements & Adopted Peer Recommendations, (2) Disagreements, Challenges & Rebuttals (with concrete technical trade-offs & evidence), (3) Newly Surfaced Gaps & Synthesized Cleaner Alternatives, (4) Updated Overall Recommendation & Open Questions (with overturn/invalidation conditions);`,
-        `   - Output path: atomically write \`${run.reportDir}/<slotId>-cross-review.md\` containing a fenced \`reviewdock-cross-review\` JSON block (\`{"round":${round},"converged":true|false,"agreements":[...],"disagreements":[...],"additions":[...],"simplerAlternative":"...","falsificationCondition":"..."}\`) plus any newly surfaced \`reviewdock-findings\`.`,
+        `   - All **peers’** Sub-phase ${round}.1 report paths (\`${run.reportDir}/<peerSlot>-review.md\`), the shared \`${ledgerPath}\` (for exact \`RD-NNN\` IDs), plus \`proposal-brief.md\`${hasDesignDocs ? ' and attached design doc(s)' : ''} if present;`,
+        `   - **Strict O8 Intra-Round Isolation (Sub-phase ${round}.2)**: reviewers MUST read all peers' \`*-review.md\` (${round}.1) reports and verify every peer claim against real repository source code (strictly read-only), and MUST **NEVER** read any sibling reviewer's in-progress \`*-cross-review.md\` or \`spec-cross-*.md\` (${round}.2) file inside \`${run.reportDir}\`;`,
+        `   - Required 4 cross-review sections in ${reportLang}: (1) Agreements & Adopted Peer Recommendations, (2) Disagreements, Challenges & Rebuttals (with concrete codebase evidence & technical trade-offs), (3) Newly Surfaced Gaps & Synthesized Cleaner Alternatives, (4) Updated Overall ${isConversationScope ? 'Design Recommendation & Final Converged Conclusion' : 'Recommendation & Open Questions'} (with overturn/invalidation conditions);`,
+        `   - Output path: atomically write \`${run.reportDir}/<slotId>-cross-review.md\` containing a fenced \`reviewdock-cross-review\` JSON block with \`{"round":${round},"converged":true|false,"agreements":[...],"disagreements":[...],"additions":[...],"issueResolutions":[{"issueId":"RD-001","stance":"confirm|downgrade|withdraw|dispute","severity":"low","evidence":"<concrete file:line or doc evidence>","reason":"<rationale>"}],"simplerAlternative":"...","falsificationCondition":"..."}\` plus any newly surfaced \`reviewdock-findings\`. Conservative resolution rules: emit \`"withdraw"\` ONLY with concrete non-empty \`"evidence"\` proving the finding is invalid; emit \`"downgrade"\` with lower \`"severity"\` and concrete evidence/reason; emit \`"dispute"\` for unresolved disagreements (fail-closed — never silently drop real blockers).`,
         `3. **Dispatch Sub-phase ${round}.2 In Parallel (Prefer Live Session Reuse, Clean Fallback to \`worker-start\`)**:`,
         intraCrossReuseSnippet,
         ...fallbackCrossLaunchLines,
@@ -1529,7 +1533,9 @@ export function buildCoordinatorSpecMarkdown(
     const leadDispatchErr = path.join(run.reportDir, `dispatch-lead-${leadSlot}.err`)
     const leadTaskTitle = isArchitecture
       ? `[CR Lead Arch R${round}] ${run.project} (${leadSlot})`
-      : `[CR Lead R${round}] ${run.project} (${leadSlot})`
+      : isConversationScope
+        ? `[CR Lead Design R${round}] ${run.project} (${leadSlot})`
+        : `[CR Lead R${round}] ${run.project} (${leadSlot})`
     const leadReuseCmd = isWin
       ? [
           '```powershell',
@@ -1597,48 +1603,58 @@ export function buildCoordinatorSpecMarkdown(
         ? ` (Codex \`service_tier=${leadEff.serviceTier}\` bound via ReviewDock \`agent.launch.before\` hook on \`spec-lead-${leadSlot}.md\`)`
         : ''
 
-    if (isArchitecture) {
+    if (isArchitecture || isConversationScope) {
+      const isDesignOnlyUnified = !isArchitecture && isConversationScope
       sections.push(
-        `## Step 2.5 — Sub-phase ${round}.3 Lead Reviewer Architecture Curation & Decision (\`${leadSlot}\` — Strictly Read-Only Curation Gate)`,
+        isDesignOnlyUnified
+          ? `## Step 2.5 — Lead Reviewer Final Design Curation & Consolidated Synthesis (\`${leadSlot}\` — Strictly Read-Only Curation Gate)`
+          : `## Step 2.5 — Sub-phase ${round}.3 Lead Reviewer Architecture Curation & Decision (\`${leadSlot}\` — Strictly Read-Only Curation Gate)`,
         [
-          `Lead Reviewer \`${leadSlot}\`${leadHookNote} participates in Sub-phase ${round}.1 independent review (strict O8 isolation)${isIntraArchCross ? ` and Sub-phase ${round}.2 intra-round peer cross-review` : ''}. Once ${isIntraArchCross ? `all Sub-phase ${round}.2 \`*-cross-review.md\` reports settle and \`prepare-triage.mjs\` finishes` : `Sub-phase ${round}.1 independent reports settle`}, run the **strictly read-only Lead Curation & Decision pass** BEFORE ${hasAutoFix ? 'applying any target-aware revisions in Step 3' : 'pausing read-only and writing `architecture-brief.md`'}:`,
+          isDesignOnlyUnified
+            ? `Lead Reviewer \`${leadSlot}\`${leadHookNote} participates in Round ${round} independent design review (strict O8 isolation; peer cross-review is skipped when Lead is selected). Once ALL Round ${round} independent \`*-review.md\` reports settle and \`prepare-triage.mjs\` finishes, you MUST run this **strictly read-only Lead Curation & Final Consolidated Design Synthesis pass** — EVEN in read-only mode (\`autoFix = false\`) or when \`0 blocking\` / Low-only findings are reported — BEFORE ${hasAutoFix ? 'applying any design-only revisions in Step 3' : 'settling and presenting the final summary'}:`
+            : `Lead Reviewer \`${leadSlot}\`${leadHookNote} participates in Sub-phase ${round}.1 independent review (strict O8 isolation)${isIntraArchCross ? ` and Sub-phase ${round}.2 intra-round peer cross-review` : ''}. Once ${isIntraArchCross ? `all Sub-phase ${round}.2 \`*-cross-review.md\` reports settle and \`prepare-triage.mjs\` finishes` : `Sub-phase ${round}.1 independent reports settle`}, run the **strictly read-only Lead Curation & Decision pass** BEFORE ${hasAutoFix ? 'applying any target-aware revisions in Step 3' : 'pausing read-only and writing `architecture-brief.md`'}:`,
           `1. Check \`${stopFile}\` first. Update \`${stateFile}\` to \`phase: "lead-confirming"\`, \`leadReviewer: "${leadSlot}"\`, \`leadConfirmationPath: "${LEAD_CONFIRMATION_FILENAME}"\`.`,
-          `2. Write \`${leadSpecPath}\` instructing \`${leadSlot}\` to stay **STRICTLY READ-ONLY** (${isBotHomeOnly ? 'NEVER edit ANY file in the Bot Home directory' : 'NEVER edit ANY project file or run git write commands'}), read ALL Sub-phase ${round}.1 \`*-review.md\` reports + ALL Sub-phase ${round}.2 \`*-cross-review.md\` reports + merged \`${ledgerPath}\`${round >= 2 && hasAutoFix ? ' + current workspace `git diff` / prior `fix-*.patch` / `revised-proposal.md` (auditing whether applied revisions introduced unreasonable changes or regressions)' : ''}, and perform all 5 Lead curation duties:`,
-          '   - **Audit & Verify**: check every received finding and architectural claim against real code / design docs.',
+          `2. Write \`${leadSpecPath}\` instructing \`${leadSlot}\` to stay **STRICTLY READ-ONLY** (${isBotHomeOnly ? 'NEVER edit ANY file in the Bot Home directory' : isDesignOnlyUnified ? 'NEVER edit ANY production code or design file, and NEVER run git write commands' : 'NEVER edit ANY project file or run git write commands'}), read ALL Round ${round} \`*-review.md\` reports${isIntraArchCross ? ` + ALL Sub-phase ${round}.2 \`*-cross-review.md\` reports` : ''}${hasDesignDocs ? ' + attached design doc(s)' : ''} + \`proposal-brief.md\` (if present) + merged \`${ledgerPath}\`${round >= 2 && hasAutoFix ? (isDesignOnlyUnified ? ' + `revised-proposal.md` / `proposal-r<n>.diff` / updated design docs (auditing whether applied design revisions introduced regressions or over-engineering)' : ' + current workspace `git diff` / prior `fix-*.patch` / `revised-proposal.md` (auditing whether applied revisions introduced unreasonable changes or regressions)') : ''}, and perform all 5 Lead curation duties plus **ONE authoritative Final Consolidated Design Review Synthesis**:`,
+          '   - **Audit & Verify**: check every received finding and architectural/design claim against real repository source code & design docs.',
           '   - **Re-merge / Consolidate**: collapse overlapping or symptom-vs-root-cause entries (`decision: "merged"`, `mergedInto: "<canonical RD-NNN>"`) and optionally refine canonical entries with `revisedTitle` / `revisedSummary` / `recommendedFix` (target MUST exist in ledger or `addedFindings`; never self-merge or create cycles).',
           '   - **Re-rate Severity**: recalibrate severity (`High` / `Medium` / `Low` / `Info`), supporting both `upgraded` (raising underestimated risks) and `downgraded` (lowering exaggerated noise).',
           '   - **Re-rank by Impact**: assign authoritative execution/priority order (`rank: 1, 2, ...` and/or `priorityOrder: ["RD-001", ...]`).',
           '   - **Prune Unreasonable Proposals**: reject false positives and over-engineered, unreasonable, or out-of-scope proposals (`decision: "rejected"` + `rejectionCategory`: `"false-positive" | "unreasonable-change" | "over-engineering" | "out-of-scope" | "duplicate"` + `reason`), AND include an explicit **Pruned / Rejected Proposals** section (`rejectedProposals`) explaining why each dropped proposal was pruned.',
-          `   - Write \`${leadReportPath}\` in ${reportLang} containing BOTH concise Markdown sections (consolidated priority-ranked recommendations + explicit Pruned / Rejected Proposals section) AND a mandatory fenced \`reviewdock-lead-confirmation\` JSON block:`,
+          `   - **Single Owner-Ready Consolidated Synthesis Output**: Atomically write \`${leadReportPath}\` in ${reportLang} containing BOTH: (a) ONE complete, self-contained **Final Consolidated Design Review Synthesis** in clear Markdown sections (**Final Verdict & Core Design Recommendations**, **Adjudicated Disagreements**, **Rejected Over-Engineering / Noise**, **Simpler Alternatives**, **Falsification / Rollback Conditions**, **Remaining Open Owner Decisions**), AND (b) a mandatory fenced \`reviewdock-lead-confirmation\` JSON block with \`summary\`, \`priorityOrder\`, \`decisions\`, \`addedFindings\`, and \`architectureRecommendation\`:`,
           '```json',
           JSON.stringify({
             round,
             leadSlotId: leadSlot,
-            summary: '<concise authoritative curation summary>',
+            summary: '<concise authoritative final design synthesis verdict>',
             priorityOrder: ['RD-001', 'RD-004'],
             decisions: [
-              { issueId: 'RD-001', decision: 'confirmed', severity: 'high', rank: 1, revisedTitle: '<consolidated root-cause title>', revisedSummary: '<authoritative synthesis>', recommendedFix: '<minimal design/code change>', reason: '<verified rationale>' },
+              { issueId: 'RD-001', decision: 'confirmed', severity: 'high', rank: 1, revisedTitle: '<consolidated root-cause title>', revisedSummary: '<authoritative synthesis>', recommendedFix: '<minimal design revision>', reason: '<verified rationale>' },
               { issueId: 'RD-002', decision: 'merged', mergedInto: 'RD-001', reason: '<duplicate/symptom of RD-001>' },
               { issueId: 'RD-003', decision: 'rejected', rejectionCategory: 'over-engineering', reason: '<unnecessary complexity; simpler boundary suffices>' },
               { issueId: 'RD-004', decision: 'upgraded', severity: 'medium', rank: 2, reason: '<real consistency risk underestimated by peer>' },
               { issueId: 'RD-005', decision: 'downgraded', severity: 'low', reason: '<advisory polish only>' }
             ],
+            addedFindings: [],
             architectureRecommendation: {
-              confirmedOptimizations: ['#1 <highest-impact consolidated optimization>', '#2 <next optimization>'],
+              confirmedOptimizations: ['#1 <highest-impact consolidated design recommendation>', '#2 <next design recommendation>'],
               adjudicatedDisagreements: [{ topic: '<topic>', resolution: '<Lead decision>', rationale: '<why>' }],
               rejectedProposals: [{ proposal: '<pruned over-engineered/unreasonable proposal>', category: 'over-engineering', reason: '<why pruned>' }],
               remainingTradeOffs: ['<owner-level strategic trade-off>'],
               simplerAlternative: '<simpler alternative>',
-              falsificationCondition: '<overturn / invalidation condition>'
+              falsificationCondition: '<overturn / rollback / invalidation condition>'
             }
           }, null, 2),
           '```',
-          '3. Dispatch Lead Curation & Decision (prefer live session reuse, clean fallback to `worker-start`):',
+          '3. Dispatch Lead Curation & Synthesis (prefer live session reuse, clean fallback to `worker-start`):',
           leadReuseCmd,
-          `4. Wait for \`worker_done\`, then run \`${applyLeadCmd}\`. **Fail-Closed Rule**: if \`${LEAD_CONFIRMATION_FILENAME}\` is missing or \`leadConfirmationStatus === "unparsed"\` (including invalid/cyclic \`mergedInto\` targets), NEVER proceed to fixes or declare \`PASS\` — halt and surface the unverified Lead confirmation state.`,
-          hasAutoFix
-            ? `5. **Approved Change Gate**: ONLY Lead-confirmed / Lead-upgraded blocking (\`High\` / \`Medium\`) canonical items trigger Step 3 target-aware modifications (in Lead's authoritative \`#1, #2, ...\` order). If zero blocking items remain after Lead curation, skip Step 3, write \`architecture-brief.md\`, and settle cleanly!`
-            : `5. Use the Lead-curated, priority-ranked recommendation (including the explicit Pruned / Rejected Proposals section) as the authoritative content in \`architecture-brief.md\`, preserve ReviewDock's O3 verdict header from \`review-summary.md\`, and pause cleanly.`
+          `4. Wait for \`worker_done\`, then run \`${applyLeadCmd}\`. **Fail-Closed Rule**: if \`${LEAD_CONFIRMATION_FILENAME}\` is missing or \`leadConfirmationStatus === "unparsed"\` (including invalid/cyclic \`mergedInto\` targets), NEVER proceed to revisions/fixes or declare \`PASS\` — halt and surface the unverified Lead confirmation state.`,
+          isDesignOnlyUnified
+            ? (hasAutoFix
+                ? `5. **Approved Design Revision Gate (Design-Only Guardrail)**: ONLY Lead-confirmed / Lead-upgraded blocking (\`High\` / \`Medium\`) canonical items trigger Step 3 design-only revisions (NEVER edit production code; follow Lead's authoritative \`#1, #2, ...\` order). If zero blocking items remain after Lead synthesis, skip Step 3, update \`${stateFile}\` to \`phase: "completed"\`, and present the consolidated synthesis quoting ReviewDock's canonical verdict from \`review-summary.md\`. Repeat this exact Lead Design Synthesis pass on every Round 2+ design verification round auditing \`revised-proposal.md\` / \`proposal-r<n>.diff\` / updated design docs.`
+                : `5. **Single Authoritative Final Design Synthesis**: Once \`${applyLeadCmd}\` succeeds, update \`${stateFile}\` to \`phase: "completed"\` and present Lead's consolidated design synthesis (embedded in \`review-summary.md\` and \`${LEAD_CONFIRMATION_FILENAME}\`) quoting ReviewDock's canonical verdict verbatim, then pause cleanly.`)
+            : (hasAutoFix
+                ? `5. **Approved Change Gate**: ONLY Lead-confirmed / Lead-upgraded blocking (\`High\` / \`Medium\`) canonical items trigger Step 3 target-aware modifications (in Lead's authoritative \`#1, #2, ...\` order). If zero blocking items remain after Lead curation, skip Step 3, write \`architecture-brief.md\`, and settle cleanly!`
+                : `5. Use the Lead-curated, priority-ranked recommendation (including the explicit Pruned / Rejected Proposals section) as the authoritative content in \`architecture-brief.md\`, preserve ReviewDock's O3 verdict header from \`review-summary.md\`, and pause cleanly.`)
         ].join('\n')
       )
     } else {
@@ -1858,7 +1874,12 @@ export function buildCoordinatorSpecMarkdown(
         `   - Atomically write \`${authorFixSummaryPath}\` with line 1 \`<!-- reviewdock-fix-summary {"status":"fixed|skipped|halted|blocked","filesChanged":0,"changedFiles":["<workspace-relative path>"],"testsPassed":true,"reason":"<optional reason>"} -->\` AND a fenced \`reviewdock-dispositions\` JSON array (or inline \`dispositions\` field) giving an explicit per-item disposition for **every** blocking \`issueId\` from \`${FINDINGS_LEDGER_FILENAME}\`: \`[{"issueId":"RD-001","action":"accepted","reason":"Fixed guard"},{"issueId":"RD-002","action":"rejected","reason":"Guarded upstream","counterEvidence":"src/middleware.ts:15"}]\` (any omitted blocking \`issueId\` remains \`pending\` and is never silently dropped; honor any persisted \`actor === "user"\` decisions). Update \`${stateFile}\` with \`decision\`, \`phase\`, and \`fixSummaryPath\`.`,
         `4. **Round ${nextRound}+ Strict Regression-Only Verification, Partial-Rejection Dispute Adjudication (O12) & Per-Round Fix Summaries**:`,
         `   - Once \`${authorFixSummaryPath}\` is written and Round < ${run.maxRounds} (and ${stopFile} does not exist), create a new Round ${nextRound} report directory under \`${bucketDir}/<UTC-compact-timestamp>-r${nextRound}\` (e.g. \`${isWin ? `(Get-Date).ToUniversalTime().ToString('yyyyMMddTHHmmssZ')` : `$(date -u +%Y%m%dT%H%M%SZ)`}-r${nextRound}\`), update \`${stateFile}\` with \`phase: "verifying"\` and \`nextRoundDir\`, write \`<roundDir>/${COORDINATOR_STATE_FILENAME}\` with \`previousRunId: "${run.runId}"\`, write strictly read-only \`spec-<peer>.md\` for \`${effectiveVerifyReviewers.join(', ')}\` (including \`(Round ${nextRound} / ${run.maxRounds})\`, \`Project directory: ${run.workspacePath}\`, \`Expected reviewers: ${effectiveVerifyReviewers.join(', ')}\`, \`Previous run: ${run.runId}\`, referencing \`${authorFixSummaryPath}\`, \`${authorPatchPath}\`, and \`${ledgerPath}\`, listing EVERY fixed \`issueId\` for \`fixed|not_fixed|regressed\` verification AND — if you accepted/fixed some blockers while rejecting others — listing every author-rejected \`issueId\` with your reason and \`counterEvidence\` for independent \`upheld|withdrawn\` adjudication requiring verified \`evidence\` to withdraw, requiring a fenced \`reviewdock-verification\` JSON block so omitting it marks \`INCOMPLETE (missingVerification)\`, setting \`Baseline Review Scope\` to the uncommitted working-tree fixes${run.resolvedScopeSummary ? ` with initial baseline reference \`${run.resolvedScopeSummary}\`` : ''}, and explicitly including the **Round 2+ Convergence Lock**: verify ONLY whether prior High/Medium issues were fixed + adjudicate author-rejected disputes + check whether the patch introduced new objective High/Medium regressions; ${isFullRepo ? 'forbid re-scanning the entire repository, scope expansion, and style/design-preference blocking' : 'forbid scope expansion and style/design-preference blocking'}; Low/Info advisory only), then dispatch them in parallel via \`orca orchestration worker-start --worktree ${workerWorktreeArg}${keepOpenFlag}\` until clean, halted by the circuit breaker, or Round ${run.maxRounds}. After Round ${nextRound} reports arrive, synchronously run \`${prepareTriageCmd} --dir <roundDir> --prev ${quoteArg(run.reportDir)}\` to materialize Round ${nextRound}'s \`${FINDINGS_LEDGER_FILENAME}\`.`,
-        `   - For Round 2 and every subsequent round \`<roundDir>\` (where \`R < ${run.maxRounds}\`): whenever you apply another fix or make a skip/halt triage decision after that round's reports land, you MUST ALSO atomically write \`<roundDir>/fix-summary-${authorAgent}.md\` (with \`changedFiles\` declared), \`<roundDir>/coordinator-decision.json\`, and \`<roundDir>/${COORDINATOR_STATE_FILENAME}\` inside that round's own directory so ReviewDock captures a dedicated per-round patch \`<roundDir>/fix-origin.patch\` for cross-round Undo / Reapply.`
+        `   - For Round 2 and every subsequent round \`<roundDir>\` (where \`R < ${run.maxRounds}\`): whenever you apply another fix or make a skip/halt triage decision after that round's reports land, you MUST ALSO atomically write \`<roundDir>/fix-summary-${authorAgent}.md\` (with \`changedFiles\` declared), \`<roundDir>/coordinator-decision.json\`, and \`<roundDir>/${COORDINATOR_STATE_FILENAME}\` inside that round's own directory so ReviewDock captures a dedicated per-round patch \`<roundDir>/fix-origin.patch\` for cross-round Undo / Reapply.`,
+        ...(isIntraArchCross && !leadSlot
+          ? [
+              `   - **Round ${nextRound}.2 Intra-Round Peer Cross-Review (No Lead Selected)**: In Round ${nextRound} (and every subsequent Round \`R >= 2\` running with ≥2 reviewers and no Lead), AFTER all Round \`R.1\` \`*-review.md\` reports land and \`prepare-triage.mjs\` runs, update \`<roundDir>/${COORDINATOR_STATE_FILENAME}\` to \`phase: "cross-reviewing"\` with \`crossReviewDispatches\`, write strictly read-only \`<roundDir>/spec-cross-<slotId>.md\` referencing peers' Round \`R.1\` reports + \`<roundDir>/${FINDINGS_LEDGER_FILENAME}\` (enforcing O8 isolation and Round 2+ convergence lock, requiring \`reviewdock-cross-review\` with \`issueResolutions\`), dispatch in parallel via \`orchestration send\` (preferring live Round \`R.1\` session reuse; fallback \`worker-start\`), collect every \`<roundDir>/<slotId>-cross-review.md\`, and synchronously re-run \`${prepareTriageCmd} --dir <roundDir> --prev ${quoteArg(run.reportDir)}\` BEFORE settling or applying further revisions.`
+            ]
+          : [])
       ].join('\n')
     )
   } else if (hasAutoFix && plan.executor === 'reviewer') {
@@ -1994,7 +2015,12 @@ export function buildCoordinatorSpecMarkdown(
           `4. **Round ${nextRound}+ Strict Regression-Only Verification & Dispute Adjudication**:`,
           `   - Once the sequential fix queue finishes with at least one fixer applying fixes (\`status: "fixed"\`) and Round < ${run.maxRounds} (and \`${stopFile}\` does not exist):`,
           `     - Choose Round ${nextRound} verification reviewer(s) from \`${originLineup.join(', ')}\`: if one or more reviewer slots did **not** apply fixes in this round, dispatch those independent non-fixing peer reviewer(s); if all slots applied fixes, dispatch the full reviewer roster (\`${originLineup.join(', ')}\`) for mutual cross-review.`,
-          `     - Create \`${bucketDir}/<UTC-compact-timestamp>-r${nextRound}\`, update \`${stateFile}\` with \`phase: "verifying"\` and \`nextRoundDir\`, write \`<roundDir>/${COORDINATOR_STATE_FILENAME}\` with \`previousRunId: "${run.runId}"\`, write strictly read-only verification specs referencing ALL completed \`fix-summary-<slotId>.md\`, ALL captured \`fix-reviewer-<slotId>.patch\`, and \`${ledgerPath}\` (listing EVERY fixed \`issueId\` and any rejected \`issueId\` with reason & \`counterEvidence\` and requiring a fenced \`reviewdock-verification\` JSON block under the **Round 2+ Convergence Lock**), and dispatch them in parallel via \`orca orchestration worker-start --worktree ${workerWorktreeArg}${keepOpenFlag}\`. After Round ${nextRound} reports land, run \`${prepareTriageCmd} --dir <roundDir> --prev ${quoteArg(run.reportDir)}\`.`
+          `     - Create \`${bucketDir}/<UTC-compact-timestamp>-r${nextRound}\`, update \`${stateFile}\` with \`phase: "verifying"\` and \`nextRoundDir\`, write \`<roundDir>/${COORDINATOR_STATE_FILENAME}\` with \`previousRunId: "${run.runId}"\`, write strictly read-only verification specs referencing ALL completed \`fix-summary-<slotId>.md\`, ALL captured \`fix-reviewer-<slotId>.patch\`, and \`${ledgerPath}\` (listing EVERY fixed \`issueId\` and any rejected \`issueId\` with reason & \`counterEvidence\` and requiring a fenced \`reviewdock-verification\` JSON block under the **Round 2+ Convergence Lock**), and dispatch them in parallel via \`orca orchestration worker-start --worktree ${workerWorktreeArg}${keepOpenFlag}\`. After Round ${nextRound} reports land, run \`${prepareTriageCmd} --dir <roundDir> --prev ${quoteArg(run.reportDir)}\`.`,
+          ...(isIntraArchCross && !leadSlot
+            ? [
+                `     - **Round ${nextRound}.2 Intra-Round Peer Cross-Review (No Lead Selected)**: When Round ${nextRound} runs with ≥2 verification reviewers and no Lead, after Round ${nextRound}.1 reports land and \`prepare-triage.mjs\` finishes, update \`<roundDir>/${COORDINATOR_STATE_FILENAME}\` to \`phase: "cross-reviewing"\` with \`crossReviewDispatches\`, write strictly read-only \`<roundDir>/spec-cross-<slotId>.md\` referencing peers' Round ${nextRound}.1 reports + \`<roundDir>/${FINDINGS_LEDGER_FILENAME}\` (enforcing O8 isolation and Round 2+ convergence lock, requiring \`reviewdock-cross-review\` with \`issueResolutions\`), dispatch in parallel via \`orchestration send\` (preferring live Round ${nextRound}.1 session reuse; fallback \`worker-start\`), collect every \`<roundDir>/<slotId>-cross-review.md\`, and re-run \`${prepareTriageCmd} --dir <roundDir> --prev ${quoteArg(run.reportDir)}\` before settling.`
+              ]
+            : [])
         ].join('\n')
       )
     } else {
@@ -2093,6 +2119,7 @@ export function buildReadOnlyContinuationCoordinatorSpecMarkdown(
   const reportLang = REPORT_LANGUAGE_NAMES[uiLocale] ?? REPORT_LANGUAGE_NAMES.en
   const docStr = reviewDocStrings(uiLocale)
   const isArchitecture = run.reviewMode === 'architecture'
+  const isDesignRun = isDesignProposalRun(run)
   const nextRound = options.nextRound
   const newMaxRounds = options.newMaxRounds
   const roundDir = options.roundDir
@@ -2353,7 +2380,7 @@ export function buildReadOnlyContinuationCoordinatorSpecMarkdown(
       `## Step 2 — Sub-phase ${nextRound}.2 Intra-Round Peer Cross-Review (Inside Round ${nextRound})`,
       [
         `1. Check \`${stopFile}\`. Update \`${stateFile}\` with \`phase: "cross-reviewing"\`, \`round: ${nextRound}\`, \`maxRounds: ${newMaxRounds}\`, \`crossReviewDispatches\`.`,
-        `2. Write strictly read-only \`${roundDir}/spec-cross-<slotId>.md\` for every reviewer referencing all peers' Round ${nextRound}.1 \`${roundDir}/<peerSlot>-review.md\` reports${options.ownerNotesPath ? ` and \`${options.ownerNotesPath}\`` : ''}, enforcing strict O8 isolation (forbidding sibling \`*-cross-review.md\`)${options.regressionLock ? ' and honoring the Round 2+ regression convergence lock (verifying tracked issues and fix regressions only, never expanding out of scope)' : ''}, and writing \`${roundDir}/<slotId>-cross-review.md\` with a \`reviewdock-cross-review\` JSON block.`,
+        `2. Write strictly read-only \`${roundDir}/spec-cross-<slotId>.md\` for every reviewer referencing all peers' Round ${nextRound}.1 \`${roundDir}/<peerSlot>-review.md\` reports, shared \`${ledgerPath}\`${options.ownerNotesPath ? `, and \`${options.ownerNotesPath}\`` : ''}, enforcing strict O8 isolation (forbidding sibling \`*-cross-review.md\`)${options.regressionLock ? ' and honoring the Round 2+ regression convergence lock (verifying tracked issues and fix regressions only, never expanding out of scope)' : ''}, verifying claims against real repository code, and writing \`${roundDir}/<slotId>-cross-review.md\` with a \`reviewdock-cross-review\` JSON block including \`issueResolutions\` (\`confirm|downgrade|withdraw|dispute\`; \`withdraw\` requires non-empty \`evidence\`).`,
         '3. Dispatch in parallel (prefer reusing live Round ' + nextRound + '.1 sessions, clean fallback to `worker-start`):',
         crossReuseCmd,
         ...crossFallbackLines,
@@ -2380,7 +2407,9 @@ export function buildReadOnlyContinuationCoordinatorSpecMarkdown(
       `## Step ${leadStepNum} — Round ${nextRound} Lead Reviewer Curation & Confirmation (\`${leadSlot}\` — Strictly Read-Only)`,
       [
         `1. Check \`${stopFile}\`. Update \`${stateFile}\` with \`phase: "lead-confirming"\`, \`leadReviewer: "${leadSlot}"\`, \`leadConfirmationPath: "round-${nextRound}/${LEAD_CONFIRMATION_FILENAME}"\`.`,
-        `2. Write \`${leadSpecPath}\` instructing \`${leadSlot}\` to stay **STRICTLY READ-ONLY**, read all Round ${nextRound} peer reports${isIntraArchCross ? ' + intra-round `*-cross-review.md` reports' : ''}${options.ownerNotesPath ? ` + \`${options.ownerNotesPath}\`` : ''} + shared \`${ledgerPath}\`, execute all 5 Lead curation duties, and atomically write \`${leadReportPath}\` in ${reportLang} with a mandatory \`reviewdock-lead-confirmation\` JSON block.`,
+        isDesignRun || isArchitecture
+          ? `2. Write \`${leadSpecPath}\` instructing \`${leadSlot}\` to stay **STRICTLY READ-ONLY**, read all Round ${nextRound} peer reports${isIntraArchCross ? ' + intra-round `*-cross-review.md` reports' : ''}${options.ownerNotesPath ? ` + \`${options.ownerNotesPath}\`` : ''} + \`${roundDir}/proposal-brief.md\` / attached design docs (if present) + shared \`${ledgerPath}\`, execute all 5 Lead curation duties, and atomically write \`${leadReportPath}\` in ${reportLang} containing BOTH one complete owner-ready **Final Consolidated Design Review Synthesis** (final verdict & core design recommendations, adjudicated disagreements, rejected over-engineering/noise, simpler alternatives, falsification/rollback conditions, open owner decisions) AND a mandatory \`reviewdock-lead-confirmation\` JSON block with \`summary\`, \`priorityOrder\`, \`decisions\`, and \`architectureRecommendation\` (required even in read-only mode or with 0 blocking / Low-only findings).`
+          : `2. Write \`${leadSpecPath}\` instructing \`${leadSlot}\` to stay **STRICTLY READ-ONLY**, read all Round ${nextRound} peer reports${isIntraArchCross ? ' + intra-round `*-cross-review.md` reports' : ''}${options.ownerNotesPath ? ` + \`${options.ownerNotesPath}\`` : ''} + shared \`${ledgerPath}\`, execute all 5 Lead curation duties, and atomically write \`${leadReportPath}\` in ${reportLang} with a mandatory \`reviewdock-lead-confirmation\` JSON block (required even in read-only mode or with 0 blocking / Low-only findings).`,
         `3. Dispatch Lead Confirmation (prefer reusing \`${leadSlot}\`'s live session via \`orchestration send\`, falling back to \`worker-start\`):`,
         '```' + (isWin ? 'powershell' : 'sh'),
         leadDispatchCmd,
@@ -2951,9 +2980,40 @@ export function buildContinuationCoordinatorSpecMarkdown(
       prepareTriageMergeCmd,
       '```',
       ...(isIntraArchCross
-        ? [
-            `5. **Sub-phase ${nextRound}.2 Intra-Round Peer Cross-Review (Inside Round ${nextRound} — No Lead Selected)**: Write strictly read-only \`${roundDir}/spec-cross-<slotId>.md\` referencing peers' Round ${nextRound}.1 \`*-review.md\` reports (strict O8 isolation — never reading sibling \`*-cross-review.md\` — AND honoring the Round 2+ regression convergence lock so cross-review challenges false positives and verifies regressions without expanding scope), dispatch in parallel (reusing live Round ${nextRound}.1 sessions via \`orchestration send\` or falling back to \`worker-start\`), collect every \`${roundDir}/<slotId>-cross-review.md\`, and re-run \`${prepareTriageMergeCmd}\` BEFORE Hard Stop.`
-          ]
+        ? (() => {
+            const crossFallbackLines = originLineup.map((slotId) => {
+              const specPath = path.join(roundDir, `spec-cross-${slotId}.md`)
+              const outPath = path.join(roundDir, `dispatch-cross-${slotId}.out`)
+              const errPath = path.join(roundDir, `dispatch-cross-${slotId}.err`)
+              const taskTitle = `[CR R${nextRound}.2] ${sanitizeInlineRepoValue(run.project, 80) || 'project'} (${resolveSlotDisplay(slotId)})`
+              return `   - \`${slotId}\`: fallback \`${buildWorkerDispatchLine({ slotId, specPath, outPath, errPath, taskTitle })}\``
+            })
+            const crossReuseBlock = isWin
+              ? [
+                  '```powershell',
+                  `if (Test-Path -LiteralPath ${powershellSingleQuote(stopFile)}) { return }`,
+                  `$crossSpec = Join-Path ${powershellSingleQuote(roundDir)} "spec-cross-$slotId.md"`,
+                  `$crossOut = Join-Path ${powershellSingleQuote(roundDir)} "dispatch-cross-$slotId.out"`,
+                  `$crossErr = Join-Path ${powershellSingleQuote(roundDir)} "dispatch-cross-$slotId.err"`,
+                  `Invoke-OrcaCapture @('orchestration', 'send', '--environment', 'local', '--to', "dispatch:$r1DispatchId", '--from', 'reviewdock', '--type', 'handoff', '--subject', ${powershellSingleQuote(`[CR R${nextRound}.2] Peer Cross-Review`)}, '--body-file', $crossSpec, '--json') $crossOut $crossErr`,
+                  '```'
+                ].join('\n')
+              : [
+                  '```sh',
+                  `[ ! -e ${shellSingleQuote(stopFile)} ] || exit 0`,
+                  `"$ORCA" orchestration send --environment local --to "dispatch:$R1_DISPATCH_ID" --from reviewdock --type handoff --subject ${shellSingleQuote(`[CR R${nextRound}.2] Peer Cross-Review`)} --body-file "${roundDir}/spec-cross-$SLOT_ID.md" --json >"${roundDir}/dispatch-cross-$SLOT_ID.out" 2>"${roundDir}/dispatch-cross-$SLOT_ID.err"`,
+                  '```'
+                ].join('\n')
+            return [
+              `5. **Sub-phase ${nextRound}.2 Intra-Round Peer Cross-Review (Inside Round ${nextRound} — No Lead Selected)**:`,
+              `   - Check \`${stopFile}\`. Atomically update \`${stateFile}\` with \`phase: "cross-reviewing"\`, \`round: ${nextRound}\`, \`maxRounds: ${newMaxRounds}\`, and \`crossReviewDispatches\`.`,
+              `   - Write strictly read-only \`${roundDir}/spec-cross-<slotId>.md\` referencing peers' Round ${nextRound}.1 \`*-review.md\` reports + shared \`${ledgerPath}\` (strict O8 isolation — never reading sibling \`*-cross-review.md\` — AND honoring the Round 2+ regression convergence lock), requiring \`${roundDir}/<slotId>-cross-review.md\` with a \`reviewdock-cross-review\` JSON block including \`issueResolutions\` (\`confirm|downgrade|withdraw|dispute\`; \`withdraw\` requires non-empty \`evidence\`).`,
+              `   - Dispatch in parallel (prefer reusing live Round ${nextRound}.1 sessions via \`orchestration send\`, clean fallback to \`worker-start\`):`,
+              crossReuseBlock,
+              ...crossFallbackLines,
+              `   - Wait for all \`worker_done\` reports, verify every \`${roundDir}/<slotId>-cross-review.md\` exists, and synchronously re-run \`${prepareTriageMergeCmd}\` BEFORE Hard Stop.`
+            ]
+          })()
         : [])
     ].join('\n')
   )
@@ -2973,10 +3033,12 @@ export function buildContinuationCoordinatorSpecMarkdown(
       taskTitle: leadTaskTitle
     })
     sections.push(
-      `## Step 3 — Round ${nextRound} Lead Reviewer Confirmation (\`${leadSlot}\` — Strictly Read-Only Curation Gate)`,
+      `## Step 3 — Round ${nextRound} Lead Reviewer ${isDesignRun || isArchitecture ? 'Final Design Curation & Consolidated Synthesis' : 'Confirmation'} (\`${leadSlot}\` — Strictly Read-Only Curation Gate)`,
       [
         `1. Check \`${stopFile}\`. Update \`${stateFile}\` with \`phase: "lead-confirming"\`, \`leadReviewer: "${leadSlot}"\`, \`leadConfirmationPath: "round-${nextRound}/${LEAD_CONFIRMATION_FILENAME}"\`.`,
-        `2. Write \`${leadSpecPath}\` instructing \`${leadSlot}\` to stay **STRICTLY READ-ONLY**, read all Round ${nextRound} peer reports in \`${roundDir}\`${options.ownerNotesPath ? ` + \`${options.ownerNotesPath}\`` : ''} + shared \`${ledgerPath}\` + \`git diff\` and \`${roundDir}/fix-*.patch\` (mandatory Round 2+ Fix-Diff Audit for unreasonable/over-broad edits), execute all 5 Lead curation duties (audit, re-merge, re-rate upgrades/downgrades, re-rank, prune unreasonable changes), and atomically write \`${leadReportPath}\` in ${reportLang} with a mandatory \`reviewdock-lead-confirmation\` JSON block.`,
+        isDesignRun || isArchitecture
+          ? `2. Write \`${leadSpecPath}\` instructing \`${leadSlot}\` to stay **STRICTLY READ-ONLY**, read all Round ${nextRound} peer reports in \`${roundDir}\`${options.ownerNotesPath ? ` + \`${options.ownerNotesPath}\`` : ''} + shared \`${ledgerPath}\` + \`${roundDir}/revised-proposal.md\` / \`proposal-r<n>.diff\` / updated attached \`designDocs\` (auditing whether applied design revisions resolved prior blockers without introducing over-engineering or regressions), execute all 5 Lead curation duties, and atomically write \`${leadReportPath}\` in ${reportLang} containing BOTH the updated single owner-ready **Final Consolidated Design Review Synthesis** (final verdict & core design recommendations, adjudicated disagreements, rejected over-engineering/noise, simpler alternatives, falsification/rollback conditions, open owner decisions) AND a mandatory \`reviewdock-lead-confirmation\` JSON block with \`summary\`, \`priorityOrder\`, \`decisions\`, and \`architectureRecommendation\`.`
+          : `2. Write \`${leadSpecPath}\` instructing \`${leadSlot}\` to stay **STRICTLY READ-ONLY**, read all Round ${nextRound} peer reports in \`${roundDir}\`${options.ownerNotesPath ? ` + \`${options.ownerNotesPath}\`` : ''} + shared \`${ledgerPath}\` + \`git diff\` and \`${roundDir}/fix-*.patch\` (mandatory Round 2+ Fix-Diff Audit for unreasonable/over-broad edits), execute all 5 Lead curation duties (audit, re-merge, re-rate upgrades/downgrades, re-rank, prune unreasonable changes), and atomically write \`${leadReportPath}\` in ${reportLang} with a mandatory \`reviewdock-lead-confirmation\` JSON block.`,
         `3. Dispatch Lead Confirmation (prefer reusing \`${leadSlot}\`'s live Round ${nextRound} session via \`orchestration send\`, falling back to \`worker-start\`):`,
         '```' + (isWin ? 'powershell' : 'sh'),
         leadDispatchCmd,

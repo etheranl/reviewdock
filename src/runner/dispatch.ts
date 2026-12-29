@@ -2812,6 +2812,10 @@ export function runMultiAgentReview(options: StartOptions): Run {
     (sourceRun?.launched ?? []).map(item => [slotKeyOf(item), item] as const)
   )
 
+  const frozenLeadReviewer = normalizeLeadReviewer(
+    config.leadReviewer ?? (retryPlan?.eligible ? sourceRun?.leadReviewer : undefined),
+    selected
+  )
   const launched: AgentResult[] = selected.map(slotId => {
     const baseAgent = baseAgentOf(slotId)
     const choice = resolveEffectiveSlotChoice(slotId, config, options.catalog)
@@ -2819,7 +2823,7 @@ export function runMultiAgentReview(options: StartOptions): Run {
     const displayLabel = sameBaseCount > 1 ? disambiguatedLabels.get(slotId) : undefined
     const destReportPath = path.join(dir, slotId + '-review.md')
     const destCrossReportPath =
-      isArchitecture && !isBotHomeOnly && selected.length >= 2
+      !isBotHomeOnly && !frozenLeadReviewer && selected.length >= 2
         ? path.join(dir, slotId + '-cross-review.md')
         : undefined
     const carriedMeta = carriedMetaBySlot.get(slotId)
@@ -2869,10 +2873,6 @@ export function runMultiAgentReview(options: StartOptions): Run {
     }
   })
   const rerunItems = launched.filter(x => x.carriedForward !== true)
-  const frozenLeadReviewer = normalizeLeadReviewer(
-    config.leadReviewer ?? (retryPlan?.eligible ? sourceRun?.leadReviewer : undefined),
-    selected
-  )
   const leadRequiredForRetry = Boolean(
     frozenLeadReviewer &&
     selected.length >= 2 &&
@@ -3445,7 +3445,7 @@ function resolveContinuationLineup(
       startedAt: nowMs,
       reportPath: path.join(roundDir, `${slotId}-review.md`),
       ...(lens ? { architectureLens: lens } : {}),
-      ...(isArch && nextLineup.length >= 2
+      ...(!current.isBotHomeOnly && !nextLeadReviewer && nextLineup.length >= 2
         ? { crossReviewReportPath: path.join(roundDir, `${slotId}-cross-review.md`) }
         : {})
     }
@@ -3895,7 +3895,16 @@ export async function continueFixAndReReview(options: ContinueFixOptions): Promi
       delete target.sessionsClosedCount
       delete target.userSignOff
       delete target.leadConfirmation
-      delete target.architectureCrossReview
+      if (!target.isBotHomeOnly && !nextLeadReviewer && originLineup.length >= 2) {
+        target.architectureCrossReview = {
+          phase: 'independent',
+          round: nextRound,
+          maxRounds: newMaxRounds,
+          intraRound: true
+        }
+      } else {
+        delete target.architectureCrossReview
+      }
       delete target.fixedBy
       delete target.fixedByAgents
     }
@@ -4537,7 +4546,16 @@ export async function continueNextRound(options: ContinueNextRoundOptions): Prom
       delete target.userSignOff
       delete target.leadConfirmation
       delete target.fixPlanConfirmation
-      delete target.architectureCrossReview
+      if (!target.isBotHomeOnly && !nextLeadReviewer && originLineup.length >= 2) {
+        target.architectureCrossReview = {
+          phase: 'independent',
+          round: nextRound,
+          maxRounds: newMaxRounds,
+          intraRound: true
+        }
+      } else {
+        delete target.architectureCrossReview
+      }
       delete target.fixHandoff
       delete target.fixedBy
       delete target.fixedByAgents

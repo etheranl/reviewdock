@@ -24,7 +24,7 @@ import type {
   SupportedUiLocale
 } from '../protocol'
 import { localizedCloseStatus, reviewDocStrings, type ReviewDocStrings } from '../review-i18n'
-import { evaluateGate, isArchitectureCrossReviewEnabled, isRunConvergenceLocked, isSingleReviewerUnverifiedFix, isUnparsedNonBlockedReport, resolveEffectiveFixPlan, resolveFixPatchFileName, runRequiresCoverageDeclaration } from './gate'
+import { evaluateGate, isArchitectureCrossReviewEnabled, isIntraRoundArchCrossReviewEnabled, isRunConvergenceLocked, isSingleReviewerUnverifiedFix, isUnparsedNonBlockedReport, resolveEffectiveFixPlan, resolveFixPatchFileName, runRequiresCoverageDeclaration } from './gate'
 import { computeReviewerContributions, FINDINGS_LEDGER_FILENAME, sortLedgerEntriesByPriority } from './ledger'
 import { frozenReviewSummaryPath, resolveLineageNodeForReport } from './round-history'
 import {
@@ -563,6 +563,7 @@ export function computeSummaryFingerprint(run: Run): string {
           ]
         : null,
       leadSummary: run.leadConfirmation?.summary ?? '',
+      leadArchRec: run.leadConfirmation?.architectureRecommendation ?? null,
       leadError: run.leadConfirmation?.error ?? '',
       fixPlanPhase: run.fixPlanConfirmation?.phase ?? null,
       fixPlanAttempt: run.fixPlanConfirmation?.attempt ?? 0,
@@ -588,7 +589,7 @@ export function computeSummaryFingerprint(run: Run): string {
       retryOfRunId: run.retryOfRunId ?? '',
       carriedForwardSlots: (run.carriedForwardSlots ?? []).map(c => c.slotId),
       architectureLensPairs:
-        run.reviewMode === 'architecture'
+        run.reviewMode === 'architecture' || isIntraRoundArchCrossReviewEnabled(run) || Boolean(run.architectureCrossReview)
           ? run.launched.map(x => {
               const lensReport = x.architectureLensReport
               const cross = x.crossReview
@@ -598,7 +599,12 @@ export function computeSummaryFingerprint(run: Run): string {
                 cross?.simplerAlternative ?? lensReport?.simplerAlternative ?? '',
                 cross?.falsificationCondition ?? lensReport?.falsificationCondition ?? '',
                 cross ? (cross.converged ? '1' : '0') : '',
-                cross?.disagreements?.length ?? 0
+                cross?.agreements?.length ?? 0,
+                cross?.disagreements?.length ?? 0,
+                cross?.additions?.length ?? 0,
+                Array.isArray(cross?.issueResolutions)
+                  ? cross.issueResolutions.map(r => `${r.issueId}:${r.stance}:${r.severity ?? ''}`).join(',')
+                  : ''
               ]
             })
           : [],
@@ -950,6 +956,60 @@ export function buildRunSummaryMarkdown(
     }
   }
 
+  const renderLeadRecommendationSections = (
+    leadArchRec: NonNullable<NonNullable<Run['leadConfirmation']>['architectureRecommendation']>,
+    includeLeadSummaryQuote: boolean
+  ) => {
+    if (includeLeadSummaryQuote && run.leadConfirmation?.summary) {
+      const leadLabel = slotLabels.get(run.leadConfirmation.slotId) ?? run.leadConfirmation.slotId
+      lines.push(`> **${leadLabel}**: ${truncateInline(run.leadConfirmation.summary, 360)}`, '')
+    }
+    if (leadArchRec.confirmedOptimizations && leadArchRec.confirmedOptimizations.length > 0) {
+      lines.push(str.leadArchConfirmedOptHeading)
+      for (const opt of leadArchRec.confirmedOptimizations) lines.push(`- ${opt}`)
+      lines.push('')
+    }
+    if (leadArchRec.adjudicatedDisagreements && leadArchRec.adjudicatedDisagreements.length > 0) {
+      lines.push(str.leadArchAdjudicatedHeading)
+      for (const d of leadArchRec.adjudicatedDisagreements) {
+        lines.push(`- **${d.topic}**: ${d.resolution}${d.rationale ? ` — ${d.rationale}` : ''}`)
+      }
+      lines.push('')
+    }
+    if (leadArchRec.rejectedProposals && leadArchRec.rejectedProposals.length > 0) {
+      lines.push(str.leadArchRejectedHeading)
+      for (const rp of leadArchRec.rejectedProposals) {
+        const catPrefix = rp.category ? `**[${str.ledgerStateLabels.leadRejectionCategories[rp.category]}]** ` : ''
+        lines.push(`- ${catPrefix}${rp.proposal}${rp.reason ? ` — ${rp.reason}` : ''}`)
+      }
+      lines.push('')
+    }
+    if (leadArchRec.remainingTradeOffs && leadArchRec.remainingTradeOffs.length > 0) {
+      lines.push(str.leadArchTradeOffsHeading)
+      for (const to of leadArchRec.remainingTradeOffs) lines.push(`- [ ] ${to}`)
+      lines.push('')
+    }
+    if (leadArchRec.simplerAlternative || leadArchRec.falsificationCondition) {
+      lines.push(str.archAlternativesHeading)
+      if (leadArchRec.simplerAlternative) lines.push(`- **${str.archSimplerAltLabel}**: ${leadArchRec.simplerAlternative}`)
+      if (leadArchRec.falsificationCondition) lines.push(`- **${str.archFalsificationLabel}**: ${leadArchRec.falsificationCondition}`)
+      lines.push('')
+    }
+  }
+
+  const hasLeadRecommendationContent = (
+    rec: NonNullable<Run['leadConfirmation']>['architectureRecommendation'] | undefined
+  ): rec is NonNullable<NonNullable<Run['leadConfirmation']>['architectureRecommendation']> =>
+    Boolean(
+      rec &&
+      ((rec.confirmedOptimizations && rec.confirmedOptimizations.length > 0) ||
+        (rec.adjudicatedDisagreements && rec.adjudicatedDisagreements.length > 0) ||
+        (rec.rejectedProposals && rec.rejectedProposals.length > 0) ||
+        (rec.remainingTradeOffs && rec.remainingTradeOffs.length > 0) ||
+        Boolean(rec.simplerAlternative) ||
+        Boolean(rec.falsificationCondition))
+    )
+
   if (!isArch && run.leadConfirmation && (run.leadConfirmation.phase === 'confirmed' || run.leadConfirmation.phase === 'unparsed' || run.leadConfirmation.phase === 'failed')) {
     const lc = run.leadConfirmation
     const leadLabel = slotLabels.get(lc.slotId) ?? lc.slotId
@@ -982,6 +1042,10 @@ export function buildRunSummaryMarkdown(
           lines.push(`- **${str.leadPrunedSummaryLabel}**: ${prunedDesc}`)
         }
       }
+      if (hasLeadRecommendationContent(lc.architectureRecommendation)) {
+        lines.push('', str.leadArchRecommendationHeading, '')
+        renderLeadRecommendationSections(lc.architectureRecommendation, false)
+      }
     } else {
       lines.push(`- **${str.leadUnparsedNotice(leadLabel, lc.error)}**`)
     }
@@ -991,46 +1055,133 @@ export function buildRunSummaryMarkdown(
     }
   }
 
+  const collectCrossReviewHighlights = (): string[] => {
+    const out: string[] = []
+    for (const item of run.launched) {
+      if (item.stage !== 'reportReady') continue
+      const cross = resolveItemCrossReview(run, item)
+      if (!cross) continue
+      const sKey = slotKeyOf(item)
+      const label = slotLabels.get(sKey) ?? item.agent
+      const parts: string[] = []
+      if (cross.agreements.length > 0) {
+        parts.push(`**${str.archAgreementsLabel}**: ${cross.agreements.slice(0, 3).map(a => truncateInline(a, 120)).join('; ')}`)
+      }
+      const materialDisagreements = cross.disagreements.filter(d => d.material !== false)
+      if (materialDisagreements.length > 0) {
+        parts.push(`**${str.archDisagreementsLabel}**: ${materialDisagreements.slice(0, 3).map(d => truncateInline(d.topic, 120)).join('; ')}`)
+      }
+      if (cross.additions.length > 0) {
+        parts.push(`**${str.archAdditionsLabel}**: ${cross.additions.slice(0, 2).map(a => truncateInline(a, 120)).join('; ')}`)
+      }
+      if (parts.length > 0) {
+        out.push(`- **\`${label}\`** — ${parts.join(' · ')}`)
+      }
+    }
+    return out
+  }
+
+  const collectAlternativeReflections = (): string[] => {
+    const out: string[] = []
+    for (const item of run.launched) {
+      if (item.stage !== 'reportReady') continue
+      const crossMeta = resolveItemCrossReview(run, item)
+      const reportMeta = resolveItemArchitectureLensReport(run, item)
+      const simplerAlternative = crossMeta?.simplerAlternative ?? reportMeta?.simplerAlternative
+      const falsificationCondition = crossMeta?.falsificationCondition ?? reportMeta?.falsificationCondition
+      if (!simplerAlternative && !falsificationCondition) continue
+      const sKey = slotKeyOf(item)
+      const label = slotLabels.get(sKey) ?? item.agent
+      const lensId = resolveItemArchitectureLens(run, item) ?? reportMeta?.lens
+      const lensTag = lensId ? ` (${str.archLensNames[lensId]})` : ''
+      const details: string[] = []
+      if (simplerAlternative) {
+        details.push(`**${str.archSimplerAltLabel}**: ${truncateInline(simplerAlternative, 260)}`)
+      }
+      if (falsificationCondition) {
+        details.push(`**${str.archFalsificationLabel}**: ${truncateInline(falsificationCondition, 260)}`)
+      }
+      out.push(`- **\`${label}\`**${lensTag} — ${details.join(' · ')}`)
+    }
+    return out
+  }
+
+  if (!isArch && run.architectureCrossReview && !run.leadReviewer) {
+    const crossHighlights = collectCrossReviewHighlights()
+    const altReflections = collectAlternativeReflections()
+    const consensusEntries = (ledgerEntries ?? []).filter(
+      e => e.validity === 'confirmed' && !e.withdrawnWithEvidence && e.validityActor !== 'user'
+    )
+    const withdrawnEntries = (ledgerEntries ?? []).filter(
+      e => e.validity === 'rejected' && e.withdrawnWithEvidence === true
+    )
+    const downgradedEntries = (ledgerEntries ?? []).filter(
+      e => Boolean(e.originalSeverity && e.originalSeverity !== e.severity && e.validity !== 'rejected')
+    )
+    const disputedEntries = (ledgerEntries ?? []).filter(e => e.validity === 'disputed')
+    const openTopics = run.architectureCrossReview.openDisagreementTopics ?? []
+    const hasUnifiedCrossSection =
+      crossHighlights.length > 0 ||
+      altReflections.length > 0 ||
+      consensusEntries.length > 0 ||
+      withdrawnEntries.length > 0 ||
+      downgradedEntries.length > 0 ||
+      disputedEntries.length > 0 ||
+      openTopics.length > 0
+    if (hasUnifiedCrossSection) {
+      lines.push('', str.archSynthesisHeading, '')
+      if (consensusEntries.length > 0) {
+        lines.push(str.archConsensusHeading)
+        for (const e of consensusEntries.slice(0, 12)) {
+          const loc = e.file ? ` \`${e.file}${e.line && e.line > 0 ? ':' + e.line : ''}\`` : ''
+          lines.push(`- **[${e.severity.toUpperCase()}]** \`${e.issueId}\`${loc} ${truncateInline(e.title, 140)}`)
+        }
+        lines.push('')
+      }
+      if (withdrawnEntries.length > 0 || downgradedEntries.length > 0) {
+        lines.push(str.archCrossReviewHighlightsHeading)
+        for (const e of withdrawnEntries.slice(0, 10)) {
+          lines.push(
+            `- \`${e.issueId}\` (${str.ledgerStateLabels.withdrawn}): ${truncateInline(e.title, 120)}${e.validityReason ? ` — ${truncateInline(e.validityReason, 120)}` : ''}`
+          )
+        }
+        for (const e of downgradedEntries.slice(0, 10)) {
+          lines.push(
+            `- \`${e.issueId}\` (${String(e.originalSeverity).toUpperCase()} → ${e.severity.toUpperCase()}): ${truncateInline(e.title, 120)}${e.validityReason ? ` — ${truncateInline(e.validityReason, 120)}` : ''}`
+          )
+        }
+        lines.push('')
+      }
+      if (disputedEntries.length > 0 || openTopics.length > 0) {
+        lines.push(str.archDivergentHeading)
+        for (const e of disputedEntries.slice(0, 10)) {
+          lines.push(
+            `- [ ] **[${e.severity.toUpperCase()}]** \`${e.issueId}\` ${truncateInline(e.title, 130)}${e.validityReason ? ` — ${truncateInline(e.validityReason, 140)}` : ''}`
+          )
+        }
+        for (const topic of openTopics.slice(0, 10)) {
+          lines.push(`- [ ] ${truncateInline(topic, 180)}`)
+        }
+        lines.push('')
+      }
+      if (crossHighlights.length > 0) {
+        if (withdrawnEntries.length === 0 && downgradedEntries.length === 0) {
+          lines.push(str.archCrossReviewHighlightsHeading)
+        }
+        lines.push(...crossHighlights, '')
+      }
+      if (altReflections.length > 0) {
+        lines.push(str.archAlternativesHeading, ...altReflections, '')
+      }
+    }
+  }
+
   if (isArch) {
     const archBrief = readSafeArchitectureBrief(run.reportDir)
     const leadArchRec = run.leadConfirmation?.phase === 'confirmed' ? run.leadConfirmation.architectureRecommendation : undefined
     lines.push('', leadArchRec ? str.leadArchRecommendationHeading : str.archSynthesisHeading, '')
     if (leadArchRec) {
-      const leadLabel = slotLabels.get(run.leadConfirmation!.slotId) ?? run.leadConfirmation!.slotId
-      if (run.leadConfirmation!.summary) {
-        lines.push(`> **${leadLabel}**: ${truncateInline(run.leadConfirmation!.summary, 360)}`, '')
-      }
-      if (leadArchRec.confirmedOptimizations && leadArchRec.confirmedOptimizations.length > 0) {
-        lines.push(str.leadArchConfirmedOptHeading)
-        for (const opt of leadArchRec.confirmedOptimizations) lines.push(`- ${opt}`)
-        lines.push('')
-      }
-      if (leadArchRec.adjudicatedDisagreements && leadArchRec.adjudicatedDisagreements.length > 0) {
-        lines.push(str.leadArchAdjudicatedHeading)
-        for (const d of leadArchRec.adjudicatedDisagreements) {
-          lines.push(`- **${d.topic}**: ${d.resolution}${d.rationale ? ` — ${d.rationale}` : ''}`)
-        }
-        lines.push('')
-      }
-      if (leadArchRec.rejectedProposals && leadArchRec.rejectedProposals.length > 0) {
-        lines.push(str.leadArchRejectedHeading)
-        for (const rp of leadArchRec.rejectedProposals) {
-          const catPrefix = rp.category ? `**[${str.ledgerStateLabels.leadRejectionCategories[rp.category]}]** ` : ''
-          lines.push(`- ${catPrefix}${rp.proposal}${rp.reason ? ` — ${rp.reason}` : ''}`)
-        }
-        lines.push('')
-      }
-      if (leadArchRec.remainingTradeOffs && leadArchRec.remainingTradeOffs.length > 0) {
-        lines.push(str.leadArchTradeOffsHeading)
-        for (const to of leadArchRec.remainingTradeOffs) lines.push(`- [ ] ${to}`)
-        lines.push('')
-      }
-      if (leadArchRec.simplerAlternative || leadArchRec.falsificationCondition) {
-        lines.push(str.archAlternativesHeading)
-        if (leadArchRec.simplerAlternative) lines.push(`- **${str.archSimplerAltLabel}**: ${leadArchRec.simplerAlternative}`)
-        if (leadArchRec.falsificationCondition) lines.push(`- **${str.archFalsificationLabel}**: ${leadArchRec.falsificationCondition}`)
-        lines.push('')
-      }
+      renderLeadRecommendationSections(leadArchRec, true)
     } else if (archBrief) {
       // Embed the coordinator-authored 3-section architecture-brief.md deterministically so post-session-close
       // rewrites of review-summary.md and LATEST-SUMMARY.md always preserve it without write races.
@@ -1085,28 +1236,7 @@ export function buildRunSummaryMarkdown(
       } else {
         lines.push(str.archOpenDecisionsClean)
       }
-      const crossHighlights: string[] = []
-      for (const item of run.launched) {
-        if (item.stage !== 'reportReady') continue
-        const cross = resolveItemCrossReview(run, item)
-        if (!cross) continue
-        const sKey = slotKeyOf(item)
-        const label = slotLabels.get(sKey) ?? item.agent
-        const parts: string[] = []
-        if (cross.agreements.length > 0) {
-          parts.push(`**${str.archAgreementsLabel}**: ${cross.agreements.slice(0, 3).map(a => truncateInline(a, 120)).join('; ')}`)
-        }
-        const materialDisagreements = cross.disagreements.filter(d => d.material !== false)
-        if (materialDisagreements.length > 0) {
-          parts.push(`**${str.archDisagreementsLabel}**: ${materialDisagreements.slice(0, 3).map(d => truncateInline(d.topic, 120)).join('; ')}`)
-        }
-        if (cross.additions.length > 0) {
-          parts.push(`**${str.archAdditionsLabel}**: ${cross.additions.slice(0, 2).map(a => truncateInline(a, 120)).join('; ')}`)
-        }
-        if (parts.length > 0) {
-          crossHighlights.push(`- **\`${label}\`** — ${parts.join(' · ')}`)
-        }
-      }
+      const crossHighlights = collectCrossReviewHighlights()
       if (crossHighlights.length > 0) {
         lines.push('', str.archCrossReviewHighlightsHeading, ...crossHighlights)
       }
@@ -1114,27 +1244,7 @@ export function buildRunSummaryMarkdown(
     if (run.architectureCrossReview?.nextRunId) {
       lines.push('', str.archNextCrossReviewLabel(run.architectureCrossReview.nextRunId))
     }
-    const lensReflections: string[] = []
-    for (const item of run.launched) {
-      if (item.stage !== 'reportReady') continue
-      const crossMeta = resolveItemCrossReview(run, item)
-      const reportMeta = resolveItemArchitectureLensReport(run, item)
-      const simplerAlternative = crossMeta?.simplerAlternative ?? reportMeta?.simplerAlternative
-      const falsificationCondition = crossMeta?.falsificationCondition ?? reportMeta?.falsificationCondition
-      if (!simplerAlternative && !falsificationCondition) continue
-      const sKey = slotKeyOf(item)
-      const label = slotLabels.get(sKey) ?? item.agent
-      const lensId = resolveItemArchitectureLens(run, item) ?? reportMeta?.lens
-      const lensTag = lensId ? ` (${str.archLensNames[lensId]})` : ''
-      const details: string[] = []
-      if (simplerAlternative) {
-        details.push(`**${str.archSimplerAltLabel}**: ${truncateInline(simplerAlternative, 260)}`)
-      }
-      if (falsificationCondition) {
-        details.push(`**${str.archFalsificationLabel}**: ${truncateInline(falsificationCondition, 260)}`)
-      }
-      lensReflections.push(`- **\`${label}\`**${lensTag} — ${details.join(' · ')}`)
-    }
+    const lensReflections = collectAlternativeReflections()
     if (lensReflections.length > 0) {
       lines.push('', str.archAlternativesHeading, ...lensReflections)
     }

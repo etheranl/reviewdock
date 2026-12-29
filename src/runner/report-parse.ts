@@ -26,6 +26,8 @@ import type {
   ReportCoverageSkippedEntry,
   ReportCoverageSummary,
   ReportCrossReviewDisagreement,
+  ReportCrossReviewIssueResolution,
+  ReportCrossReviewIssueStance,
   ReportCrossReviewSummary,
   ReportFindingsSummary,
   ReportVerificationSummary,
@@ -858,12 +860,56 @@ export function parseReviewCrossReviewBlock(markdown: string): ReportCrossReview
           material
         })
       }
+      const normalizeIssueStance = (value: unknown): ReportCrossReviewIssueStance | undefined => {
+        if (typeof value !== 'string') return undefined
+        const s = value.trim().toLowerCase()
+        if (s === 'confirm' || s === 'confirmed' || s === 'uphold' || s === 'upheld') return 'confirm'
+        if (s === 'downgrade' || s === 'downgraded') return 'downgrade'
+        if (s === 'withdraw' || s === 'withdrawn' || s === 'retract' || s === 'retracted') return 'withdraw'
+        if (s === 'dispute' || s === 'disputed' || s === 'challenge' || s === 'challenged') return 'dispute'
+        return undefined
+      }
+      const normalizeIssueSeverity = (value: unknown): FindingSeverity | undefined => {
+        if (typeof value !== 'string') return undefined
+        const s = value.trim().toLowerCase()
+        if (s === 'high' || s === 'medium' || s === 'low' || s === 'info') return s
+        return undefined
+      }
+      const resolutionsById = new Map<string, ReportCrossReviewIssueResolution>()
+      const rawResolutions = Array.isArray(obj.issueResolutions)
+        ? obj.issueResolutions
+        : Array.isArray(obj.resolutions)
+          ? obj.resolutions
+          : Array.isArray(obj.findingResolutions)
+            ? obj.findingResolutions
+            : []
+      for (const entry of rawResolutions) {
+        if (resolutionsById.size >= 100) break
+        if (!entry || typeof entry !== 'object' || Array.isArray(entry)) continue
+        const rec = entry as Record<string, unknown>
+        const issueId = normalizeIssueId(rec.issueId ?? rec.id)
+        const stance = normalizeIssueStance(rec.stance ?? rec.decision ?? rec.action ?? rec.resolution)
+        if (!issueId || !stance) continue
+        const severity = normalizeIssueSeverity(rec.severity ?? rec.targetSeverity)
+        const evidence = cleanText(rec.evidence ?? rec.counterEvidence, 500)
+        const reason = cleanText(rec.reason ?? rec.note ?? rec.rationale, 400)
+        resolutionsById.set(issueId, {
+          issueId,
+          stance,
+          ...(severity ? { severity } : {}),
+          ...(evidence ? { evidence } : {}),
+          ...(reason ? { reason } : {})
+        })
+      }
+      const issueResolutions = Array.from(resolutionsById.values())
       const simplerAlternative = cleanText(obj.simplerAlternative ?? obj.simplerAlternatives ?? obj.alternative, 600)
       const falsificationCondition = cleanText(
         obj.falsificationCondition ?? obj.overturnCondition ?? obj.invalidationCondition ?? obj.reversalCondition,
         600
       )
-      const hasMaterialDisagreement = disagreements.some(d => d.material !== false)
+      const hasMaterialDisagreement =
+        disagreements.some(d => d.material !== false) ||
+        issueResolutions.some(r => r.stance === 'dispute')
       // Conservative convergence guard: if material disagreements remain open, never mark converged=true.
       let converged: boolean | undefined
       if (typeof obj.converged === 'boolean') {
@@ -879,6 +925,7 @@ export function parseReviewCrossReviewBlock(markdown: string): ReportCrossReview
         agreements,
         disagreements,
         additions,
+        ...(issueResolutions.length > 0 ? { issueResolutions } : {}),
         ...(simplerAlternative ? { simplerAlternative } : {}),
         ...(falsificationCondition ? { falsificationCondition } : {})
       }
