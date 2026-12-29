@@ -51,6 +51,7 @@ import {
   type NativeSessionCleanupOutcome
 } from './native-session-cleanup'
 import { captureIncrementalFixPatch } from './patch'
+import { isPairedRemoteHostId } from './remote-host'
 import {
   assertReportDirInsideRoot,
   execute,
@@ -367,6 +368,65 @@ export async function stopActiveReview(options: {
   const cli = resolveOrcaCliBin()
   const metaPath = path.join(reportDir, 'run-meta.json')
   const isManagedRun = fs.lstatSync(metaPath, { throwIfNoEntry: false })?.isFile() && !targetRun.clientRequestId.startsWith('external-')
+
+  if (targetRun.executionMode === 'paired-remote-federated' || isPairedRemoteHostId(targetRun.hostId)) {
+    const cleanCoordDispatch = normalizeDispatchId(targetRun.coordinatorDispatchId || targetRun.coordinator?.handle)
+    const abortedSlots: ReviewerSlotId[] = targetRun.launched
+      .filter(item => item.status === 'pending' || item.status === 'unknown' || (item.status === 'accepted' && item.stage !== 'reportReady'))
+      .map(item => slotKeyOf(item))
+    const errors: string[] = []
+    let stoppedCoord = false
+    if (cleanCoordDispatch) {
+      const stopRes = await runWorkerStopOnce(cli, cleanCoordDispatch, reportDir, invoke)
+      if (stopRes.stopped) stoppedCoord = true
+      else if (stopRes.error) errors.push(stopRes.error)
+      await runWorkerReleaseOnce(cli, cleanCoordDispatch, reportDir, invoke).catch(() => undefined)
+    }
+    const coordDelivery: StopCoordinatorDelivery = stoppedCoord ? 'delivered' : 'checkpointOnly'
+    writeStopRequested(reportDir, {
+      requestedAt,
+      notifiedAgents: [],
+      abortedAgents: abortedSlots,
+      reason: 'user',
+      coordinatorDelivery: coordDelivery,
+      ...(errors.length > 0 ? { coordinatorError: errors.join('; ').slice(0, 500) } : {})
+    })
+    const applyRemoteStop = (disk: Run): boolean => {
+      disk.stopRequestedAt = requestedAt
+      disk.stopReason = 'user'
+      disk.stopCoordinatorDelivery = coordDelivery
+      if (errors.length > 0) disk.stopCoordinatorError = errors.join('; ').slice(0, 500)
+      disk.stopNotifiedAgents = []
+      for (const item of disk.launched) {
+        if (item.stage !== 'reportReady') {
+          item.status = 'cancelled'
+          item.completedAt = item.completedAt ?? requestedAt
+        }
+      }
+      if (disk.fixHandoff && (disk.fixHandoff.phase === 'fixing' || disk.fixHandoff.phase === 'fixApplied')) {
+        disk.fixHandoff.phase = 'stopped'
+        disk.fixHandoff.completedAt = disk.fixHandoff.completedAt ?? requestedAt
+      }
+      if (disk.architectureCrossReview && disk.architectureCrossReview.phase !== 'completed' && disk.architectureCrossReview.phase !== 'converged') {
+        disk.architectureCrossReview.phase = 'stopped'
+        disk.architectureCrossReview.updatedAt = requestedAt
+      }
+      disk.completedAt = disk.completedAt ?? requestedAt
+      summarize(disk)
+      return true
+    }
+    const updatedRun = isManagedRun
+      ? mutateRunMeta(reportDir, applyRemoteStop)
+      : (() => { applyRemoteStop(targetRun); return targetRun })()
+    return {
+      ok: true,
+      run: updatedRun,
+      notified: [],
+      aborted: abortedSlots,
+      coordinatorDelivery: coordDelivery,
+      ...(errors.length > 0 ? { coordinatorError: errors.join('; ').slice(0, 500) } : {})
+    }
+  }
 
   // 1. Refresh latest dispatch evidence from disk (`coordinator-state.json`, `orchestration-run.json`,
   //    `dispatch-*.out`, and missing dispatch metadata in `run-meta.json`) before stopping so freshly
@@ -1650,6 +1710,14 @@ export function needsPostReviewFinalization(run: Run | null, now = Date.now()): 
   }
 
   if (run.autoCloseCompletedSessions !== false && !isArchitectureCrossReviewAwaitingReuse(run, now)) {
+    if (run.executionMode === 'paired-remote-federated' || isPairedRemoteHostId(run.hostId)) {
+      const cleanCoordDispatch = normalizeDispatchId(run.coordinatorDispatchId || run.coordinator?.handle)
+      return Boolean(
+        cleanCoordDispatch &&
+        (auditSettled || Boolean(run.stopRequestedAt)) &&
+        !run.coordinator?.sessionCloseStatus
+      )
+    }
     for (const item of run.launched) {
       const sKey = slotKeyOf(item)
       const itemDone = item.stage === 'reportReady' || item.status === 'failed' || item.status === 'cancelled'
@@ -1800,6 +1868,34 @@ export async function finalizeRunLifecycle(options: {
     }
 
     const tasks: Promise<void>[] = []
+
+    if (fresh.executionMode === 'paired-remote-federated' || isPairedRemoteHostId(fresh.hostId)) {
+      const auditSettled = auditRoundSettledForFinalization(fresh)
+      const cleanCoordDispatch = normalizeDispatchId(fresh.coordinatorDispatchId || fresh.coordinator?.handle)
+      let remoteCoordRelease: CloseOutcome | undefined
+      if (
+        cleanCoordDispatch &&
+        fresh.autoCloseCompletedSessions !== false &&
+        (auditSettled || Boolean(fresh.stopRequestedAt)) &&
+        !fresh.coordinator?.sessionCloseStatus
+      ) {
+        remoteCoordRelease = await runWorkerReleaseOnce(resolveOrcaCliBin(), cleanCoordDispatch, reportDir, invoke)
+      }
+      if (remoteCoordRelease && !isExternal) {
+        const finalRemote = mutateRunMeta(reportDir, (disk) => {
+          if (disk.coordinator) {
+            applyCloseOutcomeToEntry(disk.coordinator, remoteCoordRelease!, now)
+          }
+          return true
+        })
+        options.notify?.(structuredClone(finalRemote))
+        return finalRemote
+      }
+      if (preAwaitSummaryWritten) {
+        options.notify?.(structuredClone(fresh))
+      }
+      return fresh
+    }
 
     if (needsConvergenceHaltNotice(fresh)) {
       const haltSnapshot = structuredClone(fresh)

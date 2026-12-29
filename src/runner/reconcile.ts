@@ -94,6 +94,8 @@ import {
   resolveLeadConfirmationFilePath
 } from './report-parse'
 import { collectCycleFixHistory, mutateRunMeta, saveRun } from './run-store'
+import { applyRemoteProgressToRun, materializeRemoteFederatedBundle, parseRemoteProgressNote } from './remote-federation'
+import { envArgsForTarget, isPairedRemoteHostId } from './remote-host'
 import type { CoordinatorDecisionRecord, Execute, ListedOrcaAgent, Run } from './types'
 
 export function normalizeLiveAgentState(raw: unknown): LiveAgentState | null {
@@ -137,12 +139,14 @@ async function listWorkspaceAgents(
 ): Promise<ListedOrcaAgent[]> {
   const wsId = overrideWorkspace?.workspaceId || run.workspaceId
   const wsPath = overrideWorkspace?.workspacePath || run.workspacePath
+  const isRemote = isPairedRemoteHostId(run.hostId) && !overrideWorkspace
+  const cwd = isRemote ? run.reportDir : wsPath
   try {
     const cli = resolveOrcaCliBin()
     const { stdout } = await invoke(
       cli,
-      ['agent', 'list', '--worktree', toWorktreeSelector(wsId), '--environment', 'local', '--json'],
-      wsPath
+      ['agent', 'list', '--worktree', toWorktreeSelector(wsId), ...envArgsForTarget(isRemote ? run.targetRuntime : undefined), '--json'],
+      cwd
     )
     const parsed = JSON.parse(stdout) as { ok?: boolean; result?: { agents?: ListedOrcaAgent[] } }
     if (parsed?.ok === true && Array.isArray(parsed.result?.agents)) {
@@ -2156,7 +2160,10 @@ export function reconcileRunStatus(clientRequestId: string): Run | null {
     if (syncLeadConfirmationStateFromLedger(current)) {
       changed = true
     }
-    if (current.reviewMode === 'architecture' || isIntraRoundArchCrossReviewEnabled(current) || current.architectureCrossReview) {
+    if (
+      current.executionMode !== 'paired-remote-federated' &&
+      (current.reviewMode === 'architecture' || isIntraRoundArchCrossReviewEnabled(current) || current.architectureCrossReview)
+    ) {
       const nextArchCross = evaluateArchitectureCrossReview(current, dir, nowMs)
       if (!stableJsonEquals(current.architectureCrossReview || null, nextArchCross || null)) {
         if (nextArchCross) current.architectureCrossReview = nextArchCross
@@ -2164,7 +2171,7 @@ export function reconcileRunStatus(clientRequestId: string): Run | null {
         changed = true
       }
     }
-    if (reconcileOrchestrationArtifacts(current, dir)) {
+    if (current.executionMode !== 'paired-remote-federated' && reconcileOrchestrationArtifacts(current, dir)) {
       changed = true
     }
     if (syncRunFindingsLedger(current, dir).changed) {
@@ -2173,7 +2180,10 @@ export function reconcileRunStatus(clientRequestId: string): Run | null {
     if (syncLeadConfirmationStateFromLedger(current)) {
       changed = true
     }
-    if (current.reviewMode === 'architecture' || isIntraRoundArchCrossReviewEnabled(current) || current.architectureCrossReview) {
+    if (
+      current.executionMode !== 'paired-remote-federated' &&
+      (current.reviewMode === 'architecture' || isIntraRoundArchCrossReviewEnabled(current) || current.architectureCrossReview)
+    ) {
       const nextArchCross = evaluateArchitectureCrossReview(current, dir, nowMs)
       if (!stableJsonEquals(current.architectureCrossReview || null, nextArchCross || null)) {
         if (nextArchCross) current.architectureCrossReview = nextArchCross
@@ -2185,6 +2195,8 @@ export function reconcileRunStatus(clientRequestId: string): Run | null {
     // capture worktree diff once per report mtime so zero-edit runs never re-run synchronous git add/write-tree on every poll.
     const directFixPlan = resolveEffectiveFixPlan(current)
     if (
+      current.executionMode !== 'paired-remote-federated' &&
+      !isPairedRemoteHostId(current.hostId) &&
       current.dispatchMode === 'direct' &&
       directFixPlan.executor === 'reviewer' &&
       !current.fixedBy &&
@@ -3156,8 +3168,313 @@ export function reconcileExternalRunState(run: Run): Run {
   return cloned
 }
 
+function extractFederatedInboxMessages(raw: string): Array<{
+  type?: string
+  outcome?: string
+  body?: string
+  subject?: string
+  dispatchId?: string
+  taskId?: string
+  from?: string
+  createdAt?: number
+}> {
+  try {
+    const parsed = JSON.parse(raw) as {
+      ok?: boolean
+      messages?: unknown[]
+      items?: unknown[]
+      result?: { messages?: unknown[]; items?: unknown[] }
+    }
+    const list = Array.isArray(parsed?.result?.messages)
+      ? parsed.result.messages
+      : Array.isArray(parsed?.result?.items)
+        ? parsed.result.items
+        : Array.isArray(parsed?.messages)
+          ? parsed.messages
+          : Array.isArray(parsed?.items)
+            ? parsed.items
+            : []
+    const out: Array<{
+      type?: string
+      outcome?: string
+      body?: string
+      subject?: string
+      dispatchId?: string
+      taskId?: string
+      from?: string
+      createdAt?: number
+    }> = []
+    for (const row of list) {
+      if (!row || typeof row !== 'object') continue
+      const r = row as Record<string, unknown>
+      const body = typeof r.body === 'string' ? r.body : (typeof r.content === 'string' ? r.content : undefined)
+      const type = typeof r.type === 'string' ? r.type : (typeof r.kind === 'string' ? r.kind : undefined)
+      const outcome = typeof r.outcome === 'string' ? r.outcome : undefined
+      const subject = typeof r.subject === 'string' ? r.subject : undefined
+      const rawDispatch = typeof r.dispatch_id === 'string'
+        ? r.dispatch_id
+        : (typeof r.dispatchId === 'string' ? r.dispatchId : undefined)
+      const taskId = typeof r.task_id === 'string'
+        ? r.task_id
+        : (typeof r.taskId === 'string' ? r.taskId : undefined)
+      const from = typeof r.from_handle === 'string'
+        ? r.from_handle
+        : (typeof r.from === 'string' ? r.from : undefined)
+      const createdAt = typeof r.created_at === 'number'
+        ? r.created_at
+        : (typeof r.createdAt === 'number' ? r.createdAt : undefined)
+      out.push({
+        ...(type ? { type } : {}),
+        ...(outcome ? { outcome } : {}),
+        ...(body ? { body } : {}),
+        ...(subject ? { subject } : {}),
+        ...(rawDispatch ? { dispatchId: rawDispatch.replace(/^dispatch:/, '') } : {}),
+        ...(taskId ? { taskId } : {}),
+        ...(from ? { from } : {}),
+        ...(createdAt !== undefined ? { createdAt } : {})
+      })
+    }
+    return out
+  } catch {
+    return []
+  }
+}
+
+function extractFederatedTaskNotes(raw: string): string[] {
+  const notes: string[] = []
+  try {
+    const parsed = JSON.parse(raw) as {
+      ok?: boolean
+      tasks?: unknown[]
+      items?: unknown[]
+      result?: { tasks?: unknown[]; items?: unknown[] }
+    }
+    const list = Array.isArray(parsed?.result?.tasks)
+      ? parsed.result.tasks
+      : Array.isArray(parsed?.result?.items)
+        ? parsed.result.items
+        : Array.isArray(parsed?.tasks)
+          ? parsed.tasks
+          : Array.isArray(parsed?.items)
+            ? parsed.items
+            : []
+    for (const row of list) {
+      if (!row || typeof row !== 'object') continue
+      const r = row as Record<string, unknown>
+      if (typeof r.note === 'string' && r.note.trim()) notes.push(r.note)
+      if (typeof r.progressNote === 'string' && r.progressNote.trim()) notes.push(r.progressNote)
+      if (Array.isArray(r.notes)) {
+        for (const n of r.notes) {
+          if (typeof n === 'string' && n.trim()) notes.push(n)
+          else if (n && typeof n === 'object' && typeof (n as { note?: unknown }).note === 'string') {
+            notes.push((n as { note: string }).note)
+          }
+        }
+      }
+    }
+  } catch { /* ignore */ }
+  return notes
+}
+
+async function probeRemoteFederatedRun(run: Run, customExec?: Execute): Promise<Run> {
+  if (!run.dispatchSettled || run.stopRequestedAt || run.completedAt) return run
+  const activeItems = run.launched.filter(x => x.status === 'accepted' && x.stage !== 'reportReady')
+  if (activeItems.length === 0) return run
+
+  const cli = resolveOrcaCliBin()
+  const localCwd = run.reportDir
+  const runProbeCli = (args: string[]) =>
+    customExec
+      ? customExec(cli, args, localCwd)
+      : execCli(cli, args, { cwd: localCwd, timeout: 2500, maxBuffer: 8 * 1024 * 1024 })
+
+  const coordDispatch = (run.coordinatorDispatchId || run.coordinator?.handle || '').trim().replace(/^dispatch:/, '')
+  const orchRunId = (run.orchestrationRunId || run.coordinator?.orchestrationRunId || '').trim()
+
+  const [workerShowRaw, taskListRaw, inboxRaw] = await Promise.all([
+    coordDispatch && /^[a-zA-Z0-9._:-]+$/.test(coordDispatch)
+      ? runProbeCli(['orchestration', 'worker-show', '--dispatch', coordDispatch, '--environment', 'local', '--json'])
+          .then(r => r.stdout)
+          .catch(() => '')
+      : Promise.resolve(''),
+    orchRunId && /^[a-zA-Z0-9._:-]+$/.test(orchRunId)
+      ? runProbeCli(['orchestration', 'task-list', '--run', orchRunId, '--environment', 'local', '--full', '--json'])
+          .then(r => r.stdout)
+          .catch(() => '')
+      : Promise.resolve(''),
+    orchRunId && /^[a-zA-Z0-9._:-]+$/.test(orchRunId)
+      ? runProbeCli(['orchestration', 'inbox', '--terminal', `run:${orchRunId}`, '--environment', 'local', '--full', '--json'])
+          .then(r => r.stdout)
+          .catch(() => '')
+      : Promise.resolve('')
+  ])
+
+  let workerState: string | undefined
+  let workerLiveness: string | undefined
+  let workerWaitingOnHuman = false
+  let workerLiveState: LiveAgentState | undefined
+  if (workerShowRaw) {
+    try {
+      const parsed = JSON.parse(workerShowRaw) as {
+        ok?: boolean
+        result?: {
+          state?: string
+          liveness?: string
+          waitingOnHuman?: unknown
+          observation?: { agentWait?: unknown }
+        }
+      }
+      if (parsed?.ok === true && parsed.result) {
+        workerState = parsed.result.state
+        workerLiveness = parsed.result.liveness
+        workerWaitingOnHuman = Boolean(
+          (typeof parsed.result.waitingOnHuman === 'boolean' && parsed.result.waitingOnHuman) ||
+          (typeof parsed.result.waitingOnHuman === 'string' && !/^(no|none|false|unknown)$/i.test(parsed.result.waitingOnHuman)) ||
+          parsed.result.observation?.agentWait
+        )
+        if (workerWaitingOnHuman) workerLiveState = 'waiting'
+        else if (workerState === 'succeeded' || workerState === 'failed' || workerState === 'stopped' || workerLiveness === 'exited') workerLiveState = 'done'
+        else if (workerState === 'running' || workerState === 'ready' || workerState === 'starting' || workerLiveness === 'live') workerLiveState = 'working'
+      }
+    } catch { /* ignore */ }
+  }
+
+  const inboxMsgs = inboxRaw ? extractFederatedInboxMessages(inboxRaw) : []
+  const taskNotes = taskListRaw ? extractFederatedTaskNotes(taskListRaw) : []
+  // Also collect any REVIEWDOCK_PROGRESS notes sent as status messages in inbox
+  for (const m of inboxMsgs) {
+    if (m.body && m.body.includes('REVIEWDOCK_PROGRESS:')) taskNotes.push(m.body)
+  }
+
+  // Pick the latest worker_done message matching this coordinator dispatch (if dispatchId present) or any worker_done on this run.
+  const matchingDone = [...inboxMsgs]
+    .reverse()
+    .find(m =>
+      m.type === 'worker_done' &&
+      (!coordDispatch || !m.dispatchId || m.dispatchId === coordDispatch)
+    )
+  const matchingEscalation = !matchingDone
+    ? [...inboxMsgs]
+        .reverse()
+        .find(m =>
+          m.type === 'escalation' &&
+          (!coordDispatch || !m.dispatchId || m.dispatchId === coordDispatch)
+        )
+    : undefined
+
+  const nowMs = Date.now()
+  const latestProgressEvents = taskNotes
+    .map(n => parseRemoteProgressNote(n))
+    .filter((p): p is NonNullable<ReturnType<typeof parseRemoteProgressNote>> => Boolean(p))
+
+  // Case 1: worker_done arrived -> materialize federated bundle atomically into local reportDir (strictly fail-closed!).
+  if (matchingDone) {
+    try {
+      const updated = mutateRunMeta(run.reportDir, (disk) => {
+        if (disk.completedAt || disk.stopRequestedAt) return false
+        for (const ev of latestProgressEvents) {
+          applyRemoteProgressToRun(disk, ev, nowMs)
+        }
+        const outcomeFailed = matchingDone.outcome === 'failed'
+        if (outcomeFailed) {
+          const reason = (matchingDone.body || matchingDone.subject || 'Remote federated coordinator reported failure.').slice(0, 600)
+          for (const item of disk.launched) {
+            if (item.stage !== 'reportReady') {
+              item.status = 'failed'
+              item.stage = 'cliExited'
+              item.error = reason
+              item.completedAt = item.completedAt ?? nowMs
+            }
+          }
+          disk.completedAt = nowMs
+          summarize(disk)
+          return true
+        }
+        materializeRemoteFederatedBundle(disk, run.reportDir, matchingDone.body || '', 'en', nowMs)
+        return true
+      })
+      return updated
+    } catch (err) {
+      console.error('probeRemoteFederatedRun bundle materialization failed', run.runId, err)
+      return run
+    }
+  }
+
+  // Case 2: Coordinator worker exited/failed without delivering worker_done -> fail closed as INCOMPLETE (never PASS!).
+  const workerExited = Boolean(
+    workerState === 'failed' ||
+    workerState === 'stopped' ||
+    workerState === 'succeeded' ||
+    workerLiveness === 'exited'
+  )
+  if (workerExited) {
+    const exitReason = matchingEscalation?.body
+      ? `Remote federated coordinator escalated: ${matchingEscalation.body.slice(0, 400)}`
+      : `Remote federated coordinator exited (${workerState || workerLiveness || 'exited'}) without delivering a review bundle.`
+    try {
+      const updated = mutateRunMeta(run.reportDir, (disk) => {
+        if (disk.completedAt || disk.stopRequestedAt) return false
+        for (const ev of latestProgressEvents) {
+          applyRemoteProgressToRun(disk, ev, nowMs)
+        }
+        for (const item of disk.launched) {
+          if (item.stage !== 'reportReady') {
+            item.status = 'failed'
+            item.stage = 'cliExited'
+            item.error = exitReason
+            item.completedAt = item.completedAt ?? nowMs
+          }
+        }
+        disk.completedAt = nowMs
+        summarize(disk)
+        return true
+      })
+      return updated
+    } catch (err) {
+      console.error('probeRemoteFederatedRun bundle materialization failed', run.runId, err)
+      return run
+    }
+  }
+
+  // Case 3: Still running -> apply live progress notes + coordinator liveState to local run-meta.json.
+  if (latestProgressEvents.length > 0 || workerLiveState) {
+    try {
+      const updated = mutateRunMeta(run.reportDir, (disk) => {
+        if (disk.completedAt || disk.stopRequestedAt) return false
+        let mutated = false
+        for (const ev of latestProgressEvents) {
+          if (applyRemoteProgressToRun(disk, ev, nowMs)) mutated = true
+        }
+        if (workerLiveState) {
+          for (const item of disk.launched) {
+            if (item.status === 'accepted' && item.stage !== 'reportReady') {
+              if (item.liveState !== workerLiveState || item.waitingOnHuman !== workerWaitingOnHuman) {
+                item.liveState = workerLiveState
+                item.liveUpdatedAt = nowMs
+                item.liveCheckedAt = nowMs
+                item.waitingOnHuman = workerWaitingOnHuman
+                mutated = true
+              }
+            }
+          }
+        }
+        return mutated
+      })
+      return updated
+    } catch (err) {
+      console.error('probeRemoteFederatedRun bundle materialization failed', run.runId, err)
+      return run
+    }
+  }
+
+  return run
+}
+
 export async function probeRunLiveStates(run: Run | null, customExec?: Execute): Promise<Run | null> {
   if (!run) return null
+  if (run.executionMode === 'paired-remote-federated' && !run.clientRequestId.startsWith('external-')) {
+    return probeRemoteFederatedRun(run, customExec)
+  }
   const activeItems = run.launched.filter(x => x.status === 'accepted' && x.stage !== 'reportReady')
   const activePlan = isFixPlanConfirmationPendingOrActive(run) ? run.fixPlanConfirmation : null
   const activeFix = !activePlan && run.fixHandoff?.phase === 'fixing' ? run.fixHandoff : null

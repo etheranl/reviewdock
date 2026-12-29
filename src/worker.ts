@@ -93,7 +93,7 @@ import type {
   StandardAgentId,
   SupportedUiLocale
 } from './protocol'
-import { attachAvailableRounds, buildRoundSnapshot, clearWorkspaceRun, computeRemoteCapabilities, continueFixAndReReview, continueNextRound, createLocalTargetRuntime, createPairedRemoteTargetRuntime, detectFocusedConversationForWorkspace, evaluateContinueFixAndReReview, execCli, extractEnvironmentIdFromHostId, finalizeRunLifecycle, type FocusedWorkspaceInfo, getActiveCodexLaunchSlots, getActiveDevinLaunchSlots, getRunStatus, hasActiveReviewForAgent, isConcreteBotWorkspacePath, isDesignProposalRun, isPairedRemoteHostId, isRunActive, latestWorkspaceRun, listWorkspaceDesignDocCandidates, markManagedAncestorStopped, MAX_DESIGN_DOCS, needsPostReviewFinalization, normalizeOwnerContinueNote, normalizeRemoteWorkspacePath, planRetryCarryForward, previewWorkspaceScopeAsync, probeRunLiveStates, readRunReportDocument, reapplyFixerPatch, reconcileExternalRunState, reconcileRunStatus, resolveActiveRunStartedAt, resolveEffectiveMaxRounds, resolveFixPlan, resolveGitScopeAsync, resolveNextRound, reuseRunRequest, revertFixerPatch, launchCapabilities, resolveOrcaCliBin, runMultiAgentReview, SAFE_SERVICE_TIER_RE, sameLocalWorkspacePath, selectWorkspace, setRunFindingDecision, signOffReviewRun, stopActiveReview, toRetryPreview, validateDesignDocPath, validateProjectReviewPath, validateRemoteRelativePath, verifyWorkspace, workspacePointerRun } from './review-runner'
+import { attachAvailableRounds, buildRoundSnapshot, clearWorkspaceRun, computeRemoteCapabilities, continueFixAndReReview, continueNextRound, createLocalTargetRuntime, createPairedRemoteTargetRuntime, detectFocusedConversationForWorkspace, evaluateContinueFixAndReReview, execCli, extractEnvironmentIdFromHostId, finalizeRunLifecycle, type FocusedWorkspaceInfo, getActiveCodexLaunchSlots, getActiveDevinLaunchSlots, getRunStatus, hasActiveReviewForAgent, isConcreteBotWorkspacePath, isDesignProposalRun, isPairedRemoteHostId, isRunActive, latestWorkspaceRun, listWorkspaceDesignDocCandidates, markManagedAncestorStopped, MAX_DESIGN_DOCS, needsPostReviewFinalization, normalizeOwnerContinueNote, normalizeRemoteWorkspacePath, planRetryCarryForward, previewWorkspaceScopeAsync, probeRunLiveStates, readRunReportDocument, reapplyFixerPatch, reconcileExternalRunState, reconcileRunStatus, resolveActiveRunStartedAt, resolveEffectiveMaxRounds, resolveFixPlan, resolveGitScopeAsync, resolveNextRound, reuseRunRequest, revertFixerPatch, launchCapabilities, resolveOrcaCliBin, runMultiAgentReview, SAFE_SERVICE_TIER_RE, sameLocalWorkspacePath, sameRemoteWorkspacePath, selectWorkspace, setRunFindingDecision, signOffReviewRun, stopActiveReview, toRetryPreview, validateDesignDocPath, validateProjectReviewPath, validateRemoteRelativePath, verifyWorkspace, workspacePointerRun } from './review-runner'
 
 export { extractCodexModelAndEffort, injectCodexServiceTierIntoCommand }
 
@@ -3234,13 +3234,43 @@ export default function activate(orca: OrcaWorkerApi): void {
     })
     const effectiveAutoFix = isReadOnlyLocked ? false : effective.reviewPolicy.autoFixAndReReview
     const effectiveFixWithReviewer = isReadOnlyLocked ? false : effective.reviewPolicy.fixWithReviewer
-    const resolvedScope = await resolveGitScopeAsync(
-      workspace.path,
-      requestedScope,
-      workspace.workspaceId,
-      requestedMode,
-      { isBotHomeOnly }
-    )
+    const isPairedRemote = isPairedRemoteHostId(workspace.hostId)
+    const targetRuntime: CrTargetRuntime | undefined = isPairedRemote
+      ? (workspace.targetRuntime?.kind === 'paired-remote'
+          ? workspace.targetRuntime
+          : createPairedRemoteTargetRuntime({
+              environmentId: workspace.environmentId || extractEnvironmentIdFromHostId(workspace.hostId) || workspace.hostId,
+              environmentName: workspace.environmentName || workspace.hostId,
+              hostPlatform: workspace.hostPlatform ?? 'unknown',
+              ...(typeof workspace.remoteReviewDockInstalled === 'boolean'
+                ? { remoteReviewDockInstalled: workspace.remoteReviewDockInstalled }
+                : {})
+            }))
+      : undefined
+    const resolvedScope = isPairedRemote && targetRuntime?.kind === 'paired-remote'
+      ? {
+          preview: {
+            requestedScope,
+            effectiveMode: requestedScope === 'conversation' ? ('conversation' as const) : ('remote' as const),
+            isGit: true,
+            hasUncommitted: false,
+            hasBranchCommits: false,
+            uncommittedCount: 0,
+            branchCommitCount: 0,
+            summary: `Remote host (${targetRuntime.environmentName}) — git scope resolved on remote host at launch`,
+            scopeToken: `remote:${targetRuntime.hostId}:${requestedScope}:${requestedMode}`,
+            targetRuntime,
+            remoteCapabilities: computeRemoteCapabilities(targetRuntime)
+          },
+          promptText: `Remote host (${targetRuntime.environmentName}) — resolve ${requestedScope} scope natively on remote host.`
+        }
+      : await resolveGitScopeAsync(
+          workspace.path,
+          requestedScope,
+          workspace.workspaceId,
+          requestedMode,
+          { isBotHomeOnly }
+        )
     if (resolved.workspaceKey) {
       lastResolvedScopeByWs.set(resolved.workspaceKey, {
         reviewMode: requestedMode,
@@ -3259,12 +3289,22 @@ export default function activate(orca: OrcaWorkerApi): void {
         if (cleanedDesignDocs.length >= MAX_DESIGN_DOCS) {
           throw Error(`At most ${MAX_DESIGN_DOCS} design documents may be attached to a single review.`)
         }
-        const check = validateDesignDocPath(workspace.path, trimmed)
-        if (!check.ok) {
-          throw Error(`Invalid design document (${trimmed}): ${check.error}`)
-        }
-        if (!cleanedDesignDocs.includes(trimmed)) {
-          cleanedDesignDocs.push(trimmed)
+        if (isPairedRemote) {
+          const check = validateRemoteRelativePath(trimmed)
+          if (!check.ok) {
+            throw Error(`Invalid remote design document (${trimmed}): ${check.error}`)
+          }
+          if (!cleanedDesignDocs.includes(check.relPath)) {
+            cleanedDesignDocs.push(check.relPath)
+          }
+        } else {
+          const check = validateDesignDocPath(workspace.path, trimmed)
+          if (!check.ok) {
+            throw Error(`Invalid design document (${trimmed}): ${check.error}`)
+          }
+          if (!cleanedDesignDocs.includes(trimmed)) {
+            cleanedDesignDocs.push(trimmed)
+          }
         }
       }
     }
@@ -3274,10 +3314,12 @@ export default function activate(orca: OrcaWorkerApi): void {
     const isExplicitDesignRun = !isBotHomeOnly && (requestedScope === 'conversation' || cleanedDesignDocs.length > 0)
     // Case D fail-closed: explicit Design / Plan run with 0 attached design docs and empty Focus requires a focused conversation.
     if (isExplicitDesignRun && cleanedDesignDocs.length === 0 && !effectiveFocus.trim()) {
-      const focused = await detectFocusedConversationForWorkspace(workspace, signal).catch(() => ({
-        found: false,
-        hasNativeChat: false
-      }))
+      const focused = isPairedRemote
+        ? { found: false, hasNativeChat: false }
+        : await detectFocusedConversationForWorkspace(workspace, signal).catch(() => ({
+            found: false,
+            hasNativeChat: false
+          }))
       if (!focused.found) {
         const msg =
           uiLocale === 'zh'
@@ -3424,8 +3466,9 @@ export default function activate(orca: OrcaWorkerApi): void {
         // Non-fatal: failing to refresh lastUsedAt/profile cache must not block starting the review.
       }
     }
-    const resolvedLaunchEffective = resolveConfigWithCatalog(effective, cachedCatalog).config
-    const launched = runMultiAgentReview({ config: resolvedLaunchEffective, workspace, catalog: cachedCatalog, clientRequestId: input.clientRequestId,
+    const activeCatalog = isPairedRemote && focusedCtx.remoteCatalog ? focusedCtx.remoteCatalog : cachedCatalog
+    const resolvedLaunchEffective = resolveConfigWithCatalog(effective, activeCatalog).config
+    const launched = runMultiAgentReview({ config: resolvedLaunchEffective, workspace, catalog: activeCatalog, clientRequestId: input.clientRequestId,
       uiLocale, focus: effectiveFocus, ...(cleanedDesignDocs.length > 0 ? { designDocs: cleanedDesignDocs } : {}), mode: requestedMode, scope: requestedScope, resolvedScope, resetRound: input.resetRound, retryScope: input.retryScope, signal, selection: commandSelection,
       notify: run => postRunChanged(run),
       onSettled: settledRun => { void tickRunLifecycle(workspace, settledRun) } })
@@ -3530,6 +3573,25 @@ export default function activate(orca: OrcaWorkerApi): void {
       item => item.stage === 'reportReady' || item.status === 'failed' || item.status === 'cancelled'
     ).length
     const hasReport = Boolean(run.summaryDocPath || (Array.isArray(run.launched) && run.launched.some(item => item.stage === 'reportReady')))
+
+    if (run.executionMode === 'paired-remote-federated' || isPairedRemoteHostId(run.hostId)) {
+      return {
+        ok: true,
+        focused: false,
+        surface: 'chat',
+        workspaceSwitched: false,
+        workspaceId: run.workspaceId,
+        ...(run.coordinator?.handle ? { sessionHandle: run.coordinator.handle } : {}),
+        ...(run.coordinator?.agent ? { targetAgent: run.coordinator.agent } : {}),
+        targetRole: 'coordinator',
+        round,
+        maxRounds,
+        completedCount,
+        totalCount,
+        hasReport,
+        reason: 'pairedRemoteSession'
+      }
+    }
 
     // 1. Resolve the true host workspaceId via workspace.list before checking sameWorkspace or calling workspace.open.
     //    When a review was orchestrated from a REUSED Bot chat (coordinatorWorkspaceId + coordinator.reusedExisting),
@@ -3809,12 +3871,14 @@ export default function activate(orca: OrcaWorkerApi): void {
   orca.panels.handle('cr.openFindingFile', async ({ file, line, clientRequestId }) => {
     let targetPath: string | undefined
     let targetWorkspaceId: string | undefined
+    let targetHostId: string | undefined
     if (clientRequestId && !clientRequestId.startsWith('external-')) {
       try {
         const run = getRunStatus(clientRequestId)
         if (run?.workspacePath) {
           targetPath = run.workspacePath
           targetWorkspaceId = run.workspaceId
+          targetHostId = run.hostId
         }
       } catch { /* fall back to focused target workspace */ }
     }
@@ -3822,6 +3886,20 @@ export default function activate(orca: OrcaWorkerApi): void {
       const workspace = await focusedWorkspace()
       targetPath = workspace.path
       targetWorkspaceId = workspace.workspaceId
+      targetHostId = workspace.hostId
+    }
+    if (isPairedRemoteHostId(targetHostId)) {
+      const lex = validateRemoteRelativePath(file)
+      if (!lex.ok) return { opened: false, error: lex.error }
+      try {
+        if (orca.host.has('editor.open')) {
+          await orca.host.call('editor.open', { workspaceId: targetWorkspaceId, path: lex.relPath })
+          return { opened: true, path: lex.relPath }
+        }
+      } catch (err) {
+        return { opened: false, error: String((err as Error)?.message || err) }
+      }
+      return { opened: false, error: 'Direct editor open is unavailable for this paired remote workspace.' }
     }
     const validTarget = validateProjectReviewPath(targetPath, [], { allowBotWorkspace: true })
     if (!validTarget.ok) {
@@ -3983,9 +4061,16 @@ export default function activate(orca: OrcaWorkerApi): void {
       }
 
       let targetRun: CrReviewLaunchResult | null = null
+      const isPairedRemote = isPairedRemoteHostId(workspace.hostId)
       if (input?.clientRequestId && !input.clientRequestId.startsWith('external-')) {
         targetRun = getRunStatus(input.clientRequestId)
-        if (targetRun && !sameLocalWorkspacePath(targetRun.workspacePath, workspace.path)) {
+        const sameWs = targetRun
+          ? (isPairedRemote
+              ? targetRun.hostId === workspace.hostId &&
+                sameRemoteWorkspacePath(targetRun.workspacePath, workspace.path, workspace.hostPlatform ?? 'unknown')
+              : sameLocalWorkspacePath(targetRun.workspacePath, workspace.path))
+          : false
+        if (targetRun && !sameWs) {
           throw Error('WORKSPACE_CHANGED: Target review run belongs to a different workspace.')
         }
       }
@@ -4004,12 +4089,13 @@ export default function activate(orca: OrcaWorkerApi): void {
       }
 
       clearSlotCursorsForRun(targetRun.runId)
+      const continueCatalog = isPairedRemote && focusedCtx.remoteCatalog ? focusedCtx.remoteCatalog : cachedCatalog
       let continued: CrReviewLaunchResult
       try {
         continued = await continueFixAndReReview({
           run: targetRun,
           config: effective,
-          catalog: cachedCatalog,
+          catalog: continueCatalog,
           ownerNote: validatedNote,
           uiLocale,
           expectedRevision: input?.expectedRevision,
@@ -4086,9 +4172,16 @@ export default function activate(orca: OrcaWorkerApi): void {
       }
 
       let targetRun: CrReviewLaunchResult | null = null
+      const isPairedRemote = isPairedRemoteHostId(workspace.hostId)
       if (input?.clientRequestId && !input.clientRequestId.startsWith('external-')) {
         targetRun = getRunStatus(input.clientRequestId)
-        if (targetRun && !sameLocalWorkspacePath(targetRun.workspacePath, workspace.path)) {
+        const sameWs = targetRun
+          ? (isPairedRemote
+              ? targetRun.hostId === workspace.hostId &&
+                sameRemoteWorkspacePath(targetRun.workspacePath, workspace.path, workspace.hostPlatform ?? 'unknown')
+              : sameLocalWorkspacePath(targetRun.workspacePath, workspace.path))
+          : false
+        if (targetRun && !sameWs) {
           throw Error('WORKSPACE_CHANGED: Target review run belongs to a different workspace.')
         }
       }
@@ -4107,12 +4200,13 @@ export default function activate(orca: OrcaWorkerApi): void {
       }
 
       clearSlotCursorsForRun(targetRun.runId)
+      const continueCatalog = isPairedRemote && focusedCtx.remoteCatalog ? focusedCtx.remoteCatalog : cachedCatalog
       let continued: CrReviewLaunchResult
       try {
         continued = await continueNextRound({
           run: targetRun,
           config: effective,
-          catalog: cachedCatalog,
+          catalog: continueCatalog,
           ownerNote: validatedNote,
           uiLocale,
           expectedRevision: input?.expectedRevision,

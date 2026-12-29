@@ -36,6 +36,7 @@ import type {
   CrManualContinuationEntry,
   CrManualExtensionEntry,
   CrProposalSnapshot,
+  CrTargetRuntime,
   LaunchSettings,
   ReviewerSlotId,
   ReviewMode,
@@ -131,6 +132,7 @@ import {
   buildContinuationCoordinatorSpecMarkdown,
   buildCoordinatorSpecMarkdown,
   buildReadOnlyContinuationCoordinatorSpecMarkdown,
+  buildRemoteFederatedCoordinatorSpecMarkdown,
   buildReviewSpecMarkdown,
   launchCapabilities,
   launchSettings,
@@ -148,11 +150,13 @@ import {
 } from './ledger'
 import { clearRoundIndexCache, freezePriorRoundSnapshot } from './round-history'
 import {
+  computeRemoteCapabilities,
   createPairedRemoteTargetRuntime,
   extractEnvironmentIdFromHostId,
   isPairedRemoteHostId,
   normalizeRemoteWorkspacePath,
-  sameRemoteWorkspacePath
+  sameRemoteWorkspacePath,
+  validateRemoteRelativePath
 } from './remote-host'
 import { planRetryCarryForward } from './retry-plan'
 import { writeRunSummaryArtifacts } from './summary'
@@ -2593,6 +2597,326 @@ export function hasActiveReviewForAgent(workspaceId: string | null | undefined, 
   return false
 }
 
+function assertRemoteReviewersInstalled(
+  selected: ReviewerSlotId[],
+  catalog: CrCatalog,
+  environmentName: string
+): void {
+  const installed = catalog.installedAgents
+  if (!installed) return
+  const missing: AgentId[] = []
+  for (const slotId of selected) {
+    const base = baseAgentOf(slotId)
+    if (installed[base] === false && !missing.includes(base)) {
+      missing.push(base)
+    }
+  }
+  if (missing.length > 0) {
+    throw Error(
+      `REMOTE_AGENTS_UNAVAILABLE: Agent(s) ${missing.join(', ')} are not installed on paired remote host "${environmentName}".`
+    )
+  }
+}
+
+function pickRemoteCoordinatorSlot(
+  selected: ReviewerSlotId[],
+  config: CrConfig,
+  catalog: CrCatalog
+): ReviewerSlotId {
+  const installed = catalog.installedAgents
+  const isAvailable = (slot: ReviewerSlotId): boolean =>
+    !installed || installed[baseAgentOf(slot)] !== false
+  const def = config.defaultAgent
+  if (def && selected.includes(def) && isAvailable(def)) return def
+  const firstAvail = selected.find(isAvailable)
+  if (firstAvail) return firstAvail
+  return selected[0]
+}
+
+function parseOrchestrationRunCreateOutput(raw: string): { runId?: string; error?: string } {
+  const text = raw.trim()
+  if (!text) return {}
+  try {
+    const parsed = JSON.parse(text) as {
+      ok?: boolean
+      runId?: unknown
+      id?: unknown
+      error?: string | { message?: string; code?: string }
+      result?: { runId?: unknown; id?: unknown; run?: { id?: unknown } }
+    }
+    if (parsed?.ok === false) {
+      const msg = typeof parsed.error === 'string'
+        ? parsed.error
+        : parsed.error?.message || parsed.error?.code || 'run-create failed'
+      return { error: msg }
+    }
+    const candidates = [parsed?.result?.runId, parsed?.result?.id, parsed?.result?.run?.id, parsed?.runId, parsed?.id]
+    for (const c of candidates) {
+      if (typeof c === 'string' && c.trim() && /^[a-zA-Z0-9._:-]+$/.test(c.trim())) {
+        return { runId: c.trim() }
+      }
+    }
+  } catch { /* fallback below */ }
+  const m = text.match(/\brun_[a-zA-Z0-9._-]+\b/)
+  return m ? { runId: m[0] } : {}
+}
+
+function parseRemoteWorkerStartOutput(raw: string): {
+  dispatchId?: string
+  taskId?: string
+  runId?: string
+  launchRef?: string
+  error?: string
+} {
+  const text = raw.trim()
+  if (!text) return {}
+  try {
+    const parsed = JSON.parse(text) as {
+      ok?: boolean
+      dispatchId?: unknown
+      dispatch_id?: unknown
+      taskId?: unknown
+      task_id?: unknown
+      runId?: unknown
+      run_id?: unknown
+      handle?: unknown
+      error?: string | { message?: string; code?: string }
+      result?: {
+        dispatchId?: unknown
+        dispatch_id?: unknown
+        taskId?: unknown
+        task_id?: unknown
+        runId?: unknown
+        run_id?: unknown
+        handle?: unknown
+        terminal?: unknown
+        orcaSessionId?: unknown
+      }
+    }
+    if (parsed?.ok === false) {
+      const msg = typeof parsed.error === 'string'
+        ? parsed.error
+        : parsed.error?.message || parsed.error?.code || 'worker-start failed'
+      return { error: msg }
+    }
+    const r = parsed?.result ?? parsed
+    const pickStr = (...vals: unknown[]): string | undefined => {
+      for (const v of vals) {
+        if (typeof v === 'string' && v.trim()) return v.trim()
+      }
+      return undefined
+    }
+    const rawDispatch = pickStr(r?.dispatchId, r?.dispatch_id, parsed?.dispatchId, parsed?.dispatch_id)
+    const dispatchId = rawDispatch ? rawDispatch.replace(/^dispatch:/, '') : undefined
+    const taskId = pickStr(r?.taskId, r?.task_id, parsed?.taskId, parsed?.task_id)
+    const runId = pickStr(r?.runId, r?.run_id, parsed?.runId, parsed?.run_id)
+    const launchRef = pickStr(
+      (r as { orcaSessionId?: unknown })?.orcaSessionId,
+      (r as { handle?: unknown })?.handle,
+      (r as { terminal?: unknown })?.terminal,
+      parsed?.handle
+    )
+    return { dispatchId, taskId, runId, launchRef }
+  } catch { /* fallback below */ }
+  const receipt = parseLaunchReceipt(text)
+  const dm = text.match(/\b(?:dispatch:)?(ctx_[a-zA-Z0-9._-]+)\b/)
+  const tm = text.match(/\b(task_[a-zA-Z0-9._-]+)\b/)
+  const rm = text.match(/\b(run_[a-zA-Z0-9._-]+)\b/)
+  return {
+    ...(dm?.[1] ? { dispatchId: dm[1] } : {}),
+    ...(tm?.[1] ? { taskId: tm[1] } : {}),
+    ...(rm?.[1] ? { runId: rm[1] } : {}),
+    ...(receipt.launchRef ? { launchRef: receipt.launchRef } : {}),
+    ...(receipt.error ? { error: receipt.error } : {})
+  }
+}
+
+function summarizeLedgerForRemoteContinuation(ledger: CrFindingsLedger | null | undefined): string | undefined {
+  if (!ledger || !Array.isArray(ledger.entries) || ledger.entries.length === 0) return undefined
+  const lines = ledger.entries.slice(0, 25).map((e) => {
+    const loc = e.file ? `${e.file}${e.line ? `:${e.line}` : ''}` : 'general'
+    const userDecision = e.userDecision?.action ? ` [user:${e.userDecision.action}]` : ''
+    const leadDecision = e.leadDecision?.decision ? ` [lead:${e.leadDecision.decision}]` : ''
+    return `- ${e.issueId} (${e.severity}, ${e.status}${userDecision}${leadDecision}) ${loc}: ${e.title}`
+  })
+  return lines.join('\n')
+}
+
+async function dispatchRemoteFederatedCoordinator(options: {
+  run: Run
+  config: CrConfig
+  catalog: CrCatalog
+  uiLocale: SupportedUiLocale
+  invoke: Execute
+  reportDir: string
+  specFilename: string
+  receiptFilename: string
+  continuation?: {
+    previousRunId: string
+    previousRound: number
+    remoteReportDir?: string
+    ownerNote?: string
+    fixAndReReview?: boolean
+    previousLedgerSummary?: string
+  }
+}): Promise<{
+  coordinator: NonNullable<Run['coordinator']>
+  coordinatorDispatchId?: string
+  orchestrationRunId?: string
+  dispatchStatus: AgentResult['status']
+  dispatchStage: AgentResult['stage']
+  dispatchError?: string
+  receiptPath: string
+}> {
+  const { run, config, catalog, uiLocale, invoke, reportDir, specFilename, receiptFilename, continuation } = options
+  const target = run.targetRuntime
+  if (!target || target.kind !== 'paired-remote') {
+    throw Error('Remote federated dispatch requires a paired-remote targetRuntime')
+  }
+  const bin = resolveOrcaCliBin()
+  const selected = run.launched.map(x => slotKeyOf(x))
+  const coordSlot = pickRemoteCoordinatorSlot(selected, config, catalog)
+  const coordAgent = baseAgentOf(coordSlot)
+  const coordSettings = launchSettings(coordSlot, config, catalog)
+  const coordCliArgs = resolveOrchestrationModelEffortArgs(coordSlot, coordSettings.model, coordSettings.effort)
+
+  const specPath = path.join(reportDir, specFilename)
+  const receiptPath = path.join(reportDir, receiptFilename)
+  const remoteDesignDocPaths = (run.designDocs ?? []).map(d => d.relPath || d.inputPath).filter(Boolean)
+  atomicWriteFile(
+    specPath,
+    buildRemoteFederatedCoordinatorSpecMarkdown(run, config, catalog, uiLocale, {
+      targetPlatform: target.hostPlatform,
+      ...(remoteDesignDocPaths.length > 0 ? { remoteDesignDocPaths } : {}),
+      ...(continuation ? { continuation } : {})
+    })
+  )
+
+  // Step 1: Create a local federated orchestration Run so inbox/task-list/worker-stop track the remote coordinator cleanly.
+  // ALWAYS pass local reportDir as cwd (NEVER the remote workspacePath!).
+  let orchestrationRunId: string | undefined
+  let runCreateStdout = ''
+  let runCreateStderr = ''
+  let runCreateError: string | undefined
+  const safeProj = sanitizeInlineRepoValue(run.project, 60) || 'project'
+  const objective = `[ReviewDock Remote R${run.round}/${run.maxRounds}] ${safeProj} on ${target.environmentName}`
+  try {
+    const res = await invoke(
+      bin,
+      ['orchestration', 'run-create', '--environment', 'local', '--objective', objective, '--json'],
+      reportDir
+    )
+    runCreateStdout = res.stdout
+    runCreateStderr = res.stderr
+    const parsed = parseOrchestrationRunCreateOutput(res.stdout || res.stderr)
+    orchestrationRunId = parsed.runId
+    if (parsed.error) runCreateError = parsed.error
+  } catch (err) {
+    const e = err as { stdout?: string; stderr?: string; message?: string }
+    runCreateStdout = e.stdout || ''
+    runCreateStderr = e.stderr || ''
+    runCreateError = (e.stderr || e.message || String(err)).slice(0, 500)
+  }
+
+  if (orchestrationRunId) {
+    atomicWriteFile(path.join(reportDir, 'orchestration-run.json'), JSON.stringify({ runId: orchestrationRunId }))
+  }
+
+  // Step 2: Launch the remote coordinator via official Orca federation (`--on <environmentId>` + `--spec-file <localPath>`).
+  const remoteSelector = run.remoteWorkspaceSelector || toWorktreeSelector(run.workspaceId)
+  const taskTitle = `[CR Remote R${run.round}/${run.maxRounds}] ${safeProj}`
+  const startArgs: string[] = [
+    'orchestration', 'worker-start',
+    '--environment', 'local',
+    ...(orchestrationRunId ? ['--run', orchestrationRunId] : []),
+    '--on', target.environmentId,
+    '--worktree', remoteSelector,
+    '--agent', coordAgent
+  ]
+  if (coordCliArgs.model) startArgs.push('--model', coordCliArgs.model)
+  if (coordCliArgs.effort) startArgs.push('--effort', coordCliArgs.effort)
+  startArgs.push('--spec-file', specPath, '--task-title', taskTitle, '--json')
+
+  type ProcessFailure = Error & { code?: number | string; killed?: boolean; signal?: string; stdout?: string; stderr?: string }
+  let stdout = ''
+  let stderr = ''
+  let failure: ProcessFailure | undefined
+  try {
+    ;({ stdout, stderr } = await invoke(bin, startArgs, reportDir))
+  } catch (err) {
+    failure = err as ProcessFailure
+    stdout = failure?.stdout || ''
+    stderr = failure?.stderr || ''
+  }
+
+  const parsedStart = parseRemoteWorkerStartOutput(stdout || stderr)
+  const resolvedRunId = parsedStart.runId || orchestrationRunId
+  const coordinatorDispatchId = parsedStart.dispatchId
+  if (resolvedRunId && resolvedRunId !== orchestrationRunId) {
+    atomicWriteFile(path.join(reportDir, 'orchestration-run.json'), JSON.stringify({ runId: resolvedRunId }))
+  }
+
+  atomicWriteFile(
+    receiptPath,
+    JSON.stringify({
+      strategy: 'remote-federated',
+      environmentId: target.environmentId,
+      environmentName: target.environmentName,
+      hostPlatform: target.hostPlatform,
+      selectedCoordinatorSlot: coordSlot,
+      bin,
+      runCreate: { orchestrationRunId, stdout: runCreateStdout, stderr: runCreateStderr, error: runCreateError },
+      args: startArgs,
+      cwd: reportDir,
+      stdout,
+      stderr,
+      parsed: parsedStart,
+      error: failure?.message
+    })
+  )
+
+  let dispatchStatus: AgentResult['status']
+  let dispatchStage: AgentResult['stage']
+  let dispatchError: string | undefined
+
+  if (failure || parsedStart.error) {
+    dispatchStatus = 'failed'
+    dispatchStage = 'submitting'
+    dispatchError = (parsedStart.error || stderr || failure?.message || 'Failed to launch remote federated coordinator').slice(0, 1000)
+  } else if (coordinatorDispatchId || parsedStart.taskId || parsedStart.launchRef) {
+    dispatchStatus = 'accepted'
+    dispatchStage = 'promptDelivered'
+  } else {
+    dispatchStatus = 'unknown'
+    dispatchStage = 'submitting'
+    dispatchError = 'Remote federated coordinator launch did not return a dispatch identifier.'
+  }
+
+  const coordinator: NonNullable<Run['coordinator']> = {
+    strategy: 'launched-session',
+    reusedExisting: false,
+    agent: coordAgent,
+    ...(parsedStart.launchRef
+      ? { handle: parsedStart.launchRef }
+      : coordinatorDispatchId
+        ? { handle: `dispatch:${coordinatorDispatchId}` }
+        : {}),
+    ...(resolvedRunId ? { orchestrationRunId: resolvedRunId } : {}),
+    specPath,
+    ...(dispatchStatus === 'accepted' ? { deliveredAt: Date.now() } : {})
+  }
+
+  return {
+    coordinator,
+    ...(coordinatorDispatchId ? { coordinatorDispatchId } : {}),
+    ...(resolvedRunId ? { orchestrationRunId: resolvedRunId } : {}),
+    dispatchStatus,
+    dispatchStage,
+    ...(dispatchError ? { dispatchError } : {}),
+    receiptPath
+  }
+}
+
 export function runMultiAgentReview(options: StartOptions): Run {
   const { workspace: w, clientRequestId, signal, handoffContext } = options
   const uiLocale: SupportedUiLocale = options.uiLocale ?? 'en'
@@ -2600,8 +2924,31 @@ export function runMultiAgentReview(options: StartOptions): Run {
   const existing = getRunStatus(clientRequestId)
   if (existing) return existing
   const isBotHomeOnly = Boolean(w.isBotHomeOnly)
-  const valid = validateProjectReviewPath(w.path, [], { allowBotWorkspace: isBotHomeOnly })
-  if (!valid.ok || w.hostId !== 'local') throw Error('Project validation failed: ' + (valid.ok ? 'unsupported host' : valid.reason))
+  const isPairedRemote = isPairedRemoteHostId(w.hostId)
+  let resolvedWorkspacePath: string
+  let targetRuntime: CrTargetRuntime | undefined
+  if (isPairedRemote) {
+    const envId = w.environmentId || extractEnvironmentIdFromHostId(w.hostId)
+    if (!envId) throw Error('Project validation failed: invalid paired remote environment')
+    const hostPlatform = w.hostPlatform ?? w.targetRuntime?.hostPlatform ?? 'unknown'
+    const normRemote = normalizeRemoteWorkspacePath(w.path, hostPlatform)
+    if (!normRemote.ok) throw Error('Project validation failed: ' + normRemote.reason)
+    resolvedWorkspacePath = normRemote.normalized
+    targetRuntime = w.targetRuntime?.kind === 'paired-remote'
+      ? w.targetRuntime
+      : createPairedRemoteTargetRuntime({
+          environmentId: envId,
+          environmentName: w.environmentName || envId,
+          hostPlatform,
+          ...(typeof w.remoteReviewDockInstalled === 'boolean'
+            ? { remoteReviewDockInstalled: w.remoteReviewDockInstalled }
+            : {})
+        })
+  } else {
+    const valid = validateProjectReviewPath(w.path, [], { allowBotWorkspace: isBotHomeOnly })
+    if (!valid.ok || w.hostId !== 'local') throw Error('Project validation failed: ' + (valid.ok ? 'unsupported host' : valid.reason))
+    resolvedWorkspacePath = valid.resolved
+  }
   const expected = options.selection?.reviewers ?? config.reviewers
   const authorizedSubstitutes = options.selection?.authorizedSubstitutes ?? []
   if (!Array.isArray(expected)) throw Error('Invalid reviewer lineup')
@@ -2616,6 +2963,9 @@ export function runMultiAgentReview(options: StartOptions): Run {
   }
   const selected = expected.map(slot => replacements.get(slot) ?? slot)
   if (new Set(selected).size !== selected.length) throw Error('Substitutes cannot duplicate another selected reviewer')
+  if (isPairedRemote && targetRuntime?.kind === 'paired-remote') {
+    assertRemoteReviewersInstalled(selected, options.catalog, targetRuntime.environmentName)
+  }
   const name = segment(w.project)
   const hash = workspaceKey(w).slice(0, 16)
   const projectKey = sanitizeProjectKey(w.project, hash)
@@ -2631,8 +2981,25 @@ export function runMultiAgentReview(options: StartOptions): Run {
       : DEFAULT_REVIEW_SCOPE
   const resolvedScope =
     options.resolvedScope ??
-    resolveGitScope(valid.resolved, handoffContext ? 'uncommitted' : scopeMode, w.workspaceId, reviewMode, { isBotHomeOnly })
-  if (!handoffContext && !isArchitecture && !isBotHomeOnly && scopeMode === 'last-commit' && resolvedScope.preview.effectiveMode === 'empty') {
+    (isPairedRemote && targetRuntime?.kind === 'paired-remote'
+      ? {
+          preview: {
+            requestedScope: scopeMode,
+            effectiveMode: scopeMode === 'conversation' ? ('conversation' as const) : ('remote' as const),
+            isGit: true,
+            hasUncommitted: false,
+            hasBranchCommits: false,
+            uncommittedCount: 0,
+            branchCommitCount: 0,
+            summary: `Remote host (${targetRuntime.environmentName}) — git scope resolved on remote host at launch`,
+            scopeToken: `remote:${targetRuntime.hostId}:${scopeMode}:${reviewMode}`,
+            targetRuntime,
+            remoteCapabilities: computeRemoteCapabilities(targetRuntime)
+          },
+          promptText: `Remote host (${targetRuntime.environmentName}) — resolve ${scopeMode} scope natively on remote host.`
+        }
+      : resolveGitScope(resolvedWorkspacePath, handoffContext ? 'uncommitted' : scopeMode, w.workspaceId, reviewMode, { isBotHomeOnly }))
+  if (!isPairedRemote && !handoffContext && !isArchitecture && !isBotHomeOnly && scopeMode === 'last-commit' && resolvedScope.preview.effectiveMode === 'empty') {
     throw Error('There is no commit to review.')
   }
   const scope = resolvedScope.promptText
@@ -2689,7 +3056,7 @@ export function runMultiAgentReview(options: StartOptions): Run {
         catalog: options.catalog,
         workspace: {
           workspaceId: w.workspaceId,
-          path: valid.resolved,
+          path: resolvedWorkspacePath,
           branch: w.branch,
           isBotHomeOnly,
           ...(w.coordinatorWorkspaceId ? { coordinatorWorkspaceId: w.coordinatorWorkspaceId } : {})
@@ -2821,12 +3188,33 @@ export function runMultiAgentReview(options: StartOptions): Run {
   // Snapshot attached design docs (or carry forward from sourceRun on partial retry) into dir/design-inputs/.
   let snappedDesignDocs: CrDesignDocRef[] = []
   if (!isBotHomeOnly) {
-    if (Array.isArray(options.designDocs) && options.designDocs.length > 0) {
-      snappedDesignDocs = snapshotDesignDocsIntoRun(valid.resolved, dir, options.designDocs, {
+    if (isPairedRemote) {
+      const rawPaths =
+        Array.isArray(options.designDocs) && options.designDocs.length > 0
+          ? options.designDocs
+          : (retryPlan?.eligible && Array.isArray(sourceRun?.designDocs)
+              ? sourceRun.designDocs.map(d => d.relPath || d.inputPath)
+              : [])
+      for (const rawDoc of rawPaths) {
+        const lex = validateRemoteRelativePath(rawDoc)
+        if (!lex.ok) throw Error(`Invalid remote design document (${rawDoc}): ${lex.error}`)
+        snappedDesignDocs.push({
+          inputPath: rawDoc.trim(),
+          resolvedPath: lex.relPath,
+          relPath: lex.relPath,
+          name: lex.relPath.split('/').pop() || lex.relPath,
+          isExternal: false,
+          bytes: 0,
+          lineCount: 0,
+          mtimeMs: nowMs
+        })
+      }
+    } else if (Array.isArray(options.designDocs) && options.designDocs.length > 0) {
+      snappedDesignDocs = snapshotDesignDocsIntoRun(resolvedWorkspacePath, dir, options.designDocs, {
         platform: options.platform
       })
     } else if (retryPlan?.eligible && Array.isArray(sourceRun?.designDocs) && sourceRun.designDocs.length > 0) {
-      snappedDesignDocs = refreshInRepoDesignDocSnapshots(valid.resolved, dir, sourceRun.designDocs, {
+      snappedDesignDocs = refreshInRepoDesignDocSnapshots(resolvedWorkspacePath, dir, sourceRun.designDocs, {
         platform: options.platform
       })
     }
@@ -3028,7 +3416,7 @@ export function runMultiAgentReview(options: StartOptions): Run {
       resolvedPreviousRunId &&
       path.basename(resolvedPreviousRunId) === resolvedPreviousRunId
     ) {
-      previousBlockingCount = readRunDirBlockingCount(path.join(bucket, resolvedPreviousRunId), valid.resolved)
+      previousBlockingCount = readRunDirBlockingCount(path.join(bucket, resolvedPreviousRunId), resolvedWorkspacePath)
     }
   }
 
@@ -3045,9 +3433,19 @@ export function runMultiAgentReview(options: StartOptions): Run {
     ...(w.coordinatorWorkspaceId ? { coordinatorWorkspaceId: w.coordinatorWorkspaceId } : {}),
     ...(w.coordinatorWorkspacePath ? { coordinatorWorkspacePath: w.coordinatorWorkspacePath } : {}),
     ...(isBotHomeOnly ? { isBotHomeOnly: true } : {}),
-    workspacePath: valid.resolved,
+    workspacePath: resolvedWorkspacePath,
     dispatchSettled: isZeroRerunSettle,
-    ...(isZeroRerunSettle ? { dispatchMode: 'direct' as const } : {}),
+    ...(isZeroRerunSettle ? { dispatchMode: 'direct' as const } : isPairedRemote ? { dispatchMode: 'orchestrated' as const } : {}),
+    ...(isPairedRemote && targetRuntime?.kind === 'paired-remote'
+      ? {
+          executionMode: 'paired-remote-federated' as const,
+          targetRuntime,
+          remoteWorkspaceSelector: toWorktreeSelector(w.workspaceId),
+          remoteCapabilities: computeRemoteCapabilities(targetRuntime)
+        }
+      : {
+          executionMode: 'local' as const
+        }),
     ownerPid: process.pid,
     ownerInstanceId: PROCESS_INSTANCE_ID,
     ownerStartedAt: PROCESS_STARTED_AT,
@@ -3152,28 +3550,30 @@ export function runMultiAgentReview(options: StartOptions): Run {
     (effectiveInvoke === execute ? (agent: AgentId) => resolveAgentCliBin(agent, { platform: effectivePlatform }) : undefined)
 
   const writeNew = (file: string, data: string) => fs.writeFileSync(file, data, { flag: 'wx', mode: 0o600 })
-  for (const item of rerunItems) {
-    const sKey = slotKeyOf(item)
-    writeNew(
-      path.join(dir, 'spec-' + sKey + '.md'),
-      buildReviewSpecMarkdown(sKey, run, scope, item.reportPath, uiLocale, effectiveHandoffContext, {
-        ...effectivePrevSpecOpts,
-        fixPlanOverride: initialFixPlan,
-        platform: effectivePlatform
-      })
-    )
-  }
-  writePrepareTriageScript(dir)
-  // M7 + M8: Capture start baseline tree whenever auto-fix is requested on a Git workspace.
-  if (runAutoFix && isGitWorkspace && !isZeroRerunSettle) {
-    try {
-      const tmpIdx = path.join(dir, `.git-idx-base-${randomUUID()}`)
-      const baseTree = captureGitWorktreeTree(run.workspacePath, tmpIdx)
-      if (baseTree) {
-        atomicWriteFile(path.join(dir, '.fix-tree-start.txt'), baseTree + '\n')
-        atomicWriteFile(path.join(dir, '.fix-tree-cursor.txt'), baseTree + '\n')
-      }
-    } catch { /* non-git */ }
+  if (!isPairedRemote) {
+    for (const item of rerunItems) {
+      const sKey = slotKeyOf(item)
+      writeNew(
+        path.join(dir, 'spec-' + sKey + '.md'),
+        buildReviewSpecMarkdown(sKey, run, scope, item.reportPath, uiLocale, effectiveHandoffContext, {
+          ...effectivePrevSpecOpts,
+          fixPlanOverride: initialFixPlan,
+          platform: effectivePlatform
+        })
+      )
+    }
+    writePrepareTriageScript(dir)
+    // M7 + M8: Capture start baseline tree whenever auto-fix is requested on a Git workspace.
+    if (runAutoFix && isGitWorkspace && !isZeroRerunSettle) {
+      try {
+        const tmpIdx = path.join(dir, `.git-idx-base-${randomUUID()}`)
+        const baseTree = captureGitWorktreeTree(run.workspacePath, tmpIdx)
+        if (baseTree) {
+          atomicWriteFile(path.join(dir, '.fix-tree-start.txt'), baseTree + '\n')
+          atomicWriteFile(path.join(dir, '.fix-tree-cursor.txt'), baseTree + '\n')
+        }
+      } catch { /* non-git */ }
+    }
   }
   writeNew(meta, JSON.stringify(run, null, 2))
   const locator = path.join(dir, 'request.json')
@@ -3326,6 +3726,97 @@ export function runMultiAgentReview(options: StartOptions): Run {
         }
       })
     }
+  }
+
+  if (isPairedRemote) {
+    setImmediate(async () => {
+      if (signal?.aborted || readStopRequested(dir)) {
+        for (const item of rerunItems) item.status = 'cancelled'
+        run.dispatchSettled = true
+        if (fs.existsSync(run.reportDir)) {
+          let persisted: Run | undefined
+          try {
+            persisted = persistSnapshot((disk) => {
+              for (const dItem of disk.launched) {
+                if (dItem.carriedForward !== true) dItem.status = 'cancelled'
+              }
+              disk.dispatchSettled = true
+            })
+          } catch (saveError) { console.error('Failed to persist remote run cancel state', run.runId, saveError) }
+          if (persisted) {
+            try { options.onSettled?.(structuredClone(persisted)) } catch { /* ignore */ }
+          }
+        }
+        return
+      }
+      try {
+        const res = await dispatchRemoteFederatedCoordinator({
+          run,
+          config,
+          catalog: options.catalog,
+          uiLocale,
+          invoke: effectiveInvoke,
+          reportDir: dir,
+          specFilename: 'coordinator-spec.md',
+          receiptFilename: 'receipt-coordinator-remote.json'
+        })
+        run.dispatchMode = 'orchestrated'
+        run.coordinator = res.coordinator
+        if (res.coordinatorDispatchId) run.coordinatorDispatchId = res.coordinatorDispatchId
+        if (res.orchestrationRunId) run.orchestrationRunId = res.orchestrationRunId
+        for (const item of rerunItems) {
+          item.status = res.dispatchStatus
+          item.stage = res.dispatchStage
+          item.recovery = res.receiptPath
+          if (res.dispatchError) item.error = res.dispatchError
+        }
+        run.dispatchSettled = true
+        if (fs.existsSync(run.reportDir)) {
+          let persisted: Run | undefined
+          try {
+            persisted = persistSnapshot((disk) => {
+              disk.dispatchMode = 'orchestrated'
+              disk.coordinator = structuredClone(res.coordinator)
+              if (res.coordinatorDispatchId) disk.coordinatorDispatchId = res.coordinatorDispatchId
+              if (res.orchestrationRunId) disk.orchestrationRunId = res.orchestrationRunId
+              for (const item of rerunItems) {
+                const sKey = slotKeyOf(item)
+                const dItem = disk.launched.find(x => slotKeyOf(x) === sKey)
+                if (dItem && dItem.carriedForward !== true) Object.assign(dItem, item)
+              }
+              disk.dispatchSettled = true
+            })
+          } catch (saveError) { console.error('Failed to persist remote run state', run.runId, saveError) }
+          if (persisted) {
+            try { options.onSettled?.(structuredClone(persisted)) } catch { /* ignore */ }
+          }
+        }
+      } catch (err) {
+        for (const item of rerunItems) {
+          item.status = 'failed'
+          item.stage = 'submitting'
+          item.error = String(err)
+        }
+        run.dispatchSettled = true
+        if (fs.existsSync(run.reportDir)) {
+          let persisted: Run | undefined
+          try {
+            persisted = persistSnapshot((disk) => {
+              for (const item of rerunItems) {
+                const sKey = slotKeyOf(item)
+                const dItem = disk.launched.find(x => slotKeyOf(x) === sKey)
+                if (dItem && dItem.carriedForward !== true) Object.assign(dItem, item)
+              }
+              disk.dispatchSettled = true
+            })
+          } catch (saveError) { console.error('Failed to persist remote error state', run.runId, saveError) }
+          if (persisted) {
+            try { options.onSettled?.(structuredClone(persisted)) } catch { /* ignore */ }
+          }
+        }
+      }
+    })
+    return structuredClone(run)
   }
 
   if (modeOption === 'direct') {
@@ -3642,22 +4133,35 @@ export async function continueFixAndReReview(options: ContinueFixOptions): Promi
 
     // Probe workspace Git state & focused conversation BEFORE freezing snapshot or mutating run-meta.json!
     // Guarantees strict fail-closed rejection (non-git / no-origin-session / fix-disabled) with zero disk drift.
+    const isPairedRemote =
+      current.executionMode === 'paired-remote-federated' || isPairedRemoteHostId(current.hostId)
+    if (isPairedRemote) {
+      const envName =
+        current.targetRuntime?.kind === 'paired-remote'
+          ? current.targetRuntime.environmentName
+          : current.hostId
+      assertRemoteReviewersInstalled(nextLineup, options.catalog, envName)
+    }
     const liveAutoFix =
       typeof options.config.reviewPolicy.autoFixAndReReview === 'boolean'
         ? options.config.reviewPolicy.autoFixAndReReview
         : Boolean(options.config.reviewPolicy.allowDirectFixAndReReview)
     const liveFixWithReviewer = Boolean(options.config.reviewPolicy.fixWithReviewer)
-    const scopeCheck = await previewWorkspaceScopeAsync(
-      current.workspacePath,
-      current.reviewScope ?? DEFAULT_REVIEW_SCOPE,
-      current.workspaceId,
-      current.reviewMode ?? 'code',
-      { isBotHomeOnly: false }
-    )
+    const scopeCheck = isPairedRemote
+      ? { isGit: true }
+      : await previewWorkspaceScopeAsync(
+          current.workspacePath,
+          current.reviewScope ?? DEFAULT_REVIEW_SCOPE,
+          current.workspaceId,
+          current.reviewMode ?? 'code',
+          { isBotHomeOnly: false }
+        )
     const isGitWorkspace = Boolean(scopeCheck.isGit)
-    const focused = await detectFocusedConversation(current, effectiveInvoke, options.signal, {
-      allowHostProfileLookup: effectiveInvoke === execute
-    })
+    const focused: FocusedConversationDetection = isPairedRemote
+      ? { found: false, hasNativeChat: false }
+      : await detectFocusedConversation(current, effectiveInvoke, options.signal, {
+          allowHostProfileLookup: effectiveInvoke === execute
+        })
     const strategyForPlan: CoordinatorStrategy = focused.found
       ? (focused.surface === 'chat' ? 'focused-chat' : 'focused-terminal')
       : 'launched-session'
@@ -3665,13 +4169,13 @@ export async function continueFixAndReReview(options: ContinueFixOptions): Promi
     const nextFixPlan = resolveFixPlan({
       policy: {
         autoFixAndReReview: liveAutoFix,
-        fixWithReviewer: liveFixWithReviewer
+        fixWithReviewer: isPairedRemote ? true : liveFixWithReviewer
       },
       isGitWorkspace,
       isDesignProposal: isExplicitDesignProposal,
       dispatchMode: 'orchestrated',
       coordinatorStrategy: strategyForPlan,
-      coordinatorAgent: focused.found ? focused.agent : baseAgentOf(nextLineup[0]),
+      coordinatorAgent: focused.found ? focused.agent : baseAgentOf(pickRemoteCoordinatorSlot(nextLineup, options.config, options.catalog)),
       reviewers: nextLineup,
       reviewMode: current.reviewMode ?? 'code',
       isBotHomeOnly: false
@@ -3703,11 +4207,11 @@ export async function continueFixAndReReview(options: ContinueFixOptions): Promi
     // Refresh in-repo design docs (capturing manual edits while keeping external docs pinned)
     // and carry the latest proposal (preferring revised-proposal.md over proposal-brief.md) into round-<N+1>/.
     const refreshedDesignDocs =
-      Array.isArray(current.designDocs) && current.designDocs.length > 0
+      !isPairedRemote && Array.isArray(current.designDocs) && current.designDocs.length > 0
         ? refreshInRepoDesignDocSnapshots(current.workspacePath, roundDir, current.designDocs, {
             platform: effectivePlatform
           })
-        : undefined
+        : current.designDocs
     const prevProposalCandidates = [
       path.join(reportDir, `round-${fromRound}`, 'revised-proposal.md'),
       path.join(reportDir, 'revised-proposal.md'),
@@ -3755,18 +4259,20 @@ export async function continueFixAndReReview(options: ContinueFixOptions): Promi
     }
 
     // Refresh prepare-triage.mjs inside reportDir so `--round-dir` & parent run-meta fallback are always available.
-    writePrepareTriageScript(reportDir)
+    if (!isPairedRemote) {
+      writePrepareTriageScript(reportDir)
 
-    // Capture a fresh git worktree tree baseline inside round-<N+1>/ so continuation patches contain
-    // ONLY Round N+1's edits without re-capturing earlier rounds' changes.
-    try {
-      const tmpIdx = path.join(roundDir, `.git-idx-base-${randomUUID()}`)
-      const baseTree = captureGitWorktreeTree(current.workspacePath, tmpIdx)
-      if (baseTree) {
-        atomicWriteFile(path.join(roundDir, '.fix-tree-start.txt'), baseTree + '\n')
-        atomicWriteFile(path.join(roundDir, '.fix-tree-cursor.txt'), baseTree + '\n')
-      }
-    } catch { /* non-git or transient diff error */ }
+      // Capture a fresh git worktree tree baseline inside round-<N+1>/ so continuation patches contain
+      // ONLY Round N+1's edits without re-capturing earlier rounds' changes.
+      try {
+        const tmpIdx = path.join(roundDir, `.git-idx-base-${randomUUID()}`)
+        const baseTree = captureGitWorktreeTree(current.workspacePath, tmpIdx)
+        if (baseTree) {
+          atomicWriteFile(path.join(roundDir, '.fix-tree-start.txt'), baseTree + '\n')
+          atomicWriteFile(path.join(roundDir, '.fix-tree-cursor.txt'), baseTree + '\n')
+        }
+      } catch { /* non-git or transient diff error */ }
+    }
 
     const originLineup = [...nextLineup]
     const remaining = countRemainingActionableBlocking(current)
@@ -4060,6 +4566,49 @@ export async function continueFixAndReReview(options: ContinueFixOptions): Promi
       ...(ownerNotesRelPath ? { ownerNotesPath: ownerNotesRelPath } : {}),
       updatedAt: nowMs
     })
+
+    if (isPairedRemote) {
+      const fedRes = await dispatchRemoteFederatedCoordinator({
+        run: persistedRun,
+        config: options.config,
+        catalog: options.catalog,
+        uiLocale,
+        invoke: effectiveInvoke,
+        reportDir,
+        specFilename: `coordinator-continue-r${nextRound}.md`,
+        receiptFilename: `receipt-coordinator-continue-r${nextRound}.json`,
+        continuation: {
+          previousRunId: current.runId,
+          previousRound: fromRound,
+          ...(current.remoteReportDir ? { remoteReportDir: current.remoteReportDir } : {}),
+          ...(trimmedNote ? { ownerNote: trimmedNote } : {}),
+          fixAndReReview: true,
+          ...(diskLedger ? { previousLedgerSummary: summarizeLedgerForRemoteContinuation(diskLedger) } : {})
+        }
+      })
+      const finalRemoteRun = mutateRunMeta(reportDir, (disk) => {
+        disk.coordinator = structuredClone(fedRes.coordinator)
+        if (fedRes.coordinatorDispatchId) disk.coordinatorDispatchId = fedRes.coordinatorDispatchId
+        if (fedRes.orchestrationRunId) disk.orchestrationRunId = fedRes.orchestrationRunId
+        if (disk.fixHandoff && fedRes.dispatchStatus === 'failed') {
+          disk.fixHandoff.phase = 'failed'
+          disk.fixHandoff.completedAt = Date.now()
+          if (fedRes.dispatchError) disk.fixHandoff.error = fedRes.dispatchError
+        }
+        for (const item of disk.launched) {
+          item.status = fedRes.dispatchStatus
+          item.stage = fedRes.dispatchStatus === 'accepted' ? 'promptDelivered' : fedRes.dispatchStage
+          if (fedRes.dispatchError) item.error = fedRes.dispatchError
+          item.recovery = fedRes.receiptPath
+        }
+        disk.dispatchSettled = true
+        return true
+      })
+      const snap = structuredClone(finalRemoteRun)
+      try { options.notify?.(structuredClone(snap)) } catch { /* ignore */ }
+      try { options.onSettled?.(structuredClone(snap)) } catch { /* ignore */ }
+      return snap
+    }
 
     // Dispatch continuation coordinator spec using the pre-probed focused session (Strategy 1a / 1b / 2).
     const continueSpecPath = path.join(reportDir, `coordinator-continue-r${nextRound}.md`)
@@ -4412,12 +4961,21 @@ export async function continueNextRound(options: ContinueNextRoundOptions): Prom
     const roundDir = path.join(reportDir, `round-${nextRound}`)
 
     // Validate live editable lineup BEFORE freezing prior round snapshot or mutating disk state.
+    const isPairedRemote =
+      current.executionMode === 'paired-remote-federated' || isPairedRemoteHostId(current.hostId)
     const {
       nextLineup,
       nextLeadReviewer,
       architectureLenses: nextArchLenses,
       nextLaunched
     } = resolveContinuationLineup(current, options.config, options.catalog, roundDir, nowMs)
+    if (isPairedRemote) {
+      const envName =
+        current.targetRuntime?.kind === 'paired-remote'
+          ? current.targetRuntime.environmentName
+          : current.hostId
+      assertRemoteReviewersInstalled(nextLineup, options.catalog, envName)
+    }
 
     fs.mkdirSync(roundDir, { recursive: true, mode: 0o700 })
 
@@ -4437,11 +4995,11 @@ export async function continueNextRound(options: ContinueNextRoundOptions): Prom
     // Refresh in-repo design docs (capturing manual edits while keeping external docs pinned)
     // and carry the latest proposal (preferring revised-proposal.md over proposal-brief.md) into round-<nextRound>/.
     const refreshedDesignDocs =
-      Array.isArray(current.designDocs) && current.designDocs.length > 0
+      !isPairedRemote && Array.isArray(current.designDocs) && current.designDocs.length > 0
         ? refreshInRepoDesignDocSnapshots(current.workspacePath, roundDir, current.designDocs, {
             platform: effectivePlatform
           })
-        : undefined
+        : current.designDocs
     const prevBriefCandidates = [
       path.join(reportDir, `round-${fromRound}`, 'revised-proposal.md'),
       path.join(reportDir, 'revised-proposal.md'),
@@ -4489,18 +5047,37 @@ export async function continueNextRound(options: ContinueNextRoundOptions): Prom
       try { fs.rmSync(path.join(reportDir, markerName), { force: true }) } catch { /* ignore */ }
     }
 
-    writePrepareTriageScript(reportDir)
+    if (!isPairedRemote) {
+      writePrepareTriageScript(reportDir)
+    }
 
     // Re-snapshot current workspace diff/state so manual owner edits made while paused are reflected cleanly.
     const reviewMode: ReviewMode = current.reviewMode ?? 'code'
     const reviewScope: ReviewScopeMode = current.reviewScope ?? DEFAULT_REVIEW_SCOPE
-    const refreshedScope = await resolveGitScopeAsync(
-      current.workspacePath,
-      reviewScope,
-      current.workspaceId,
-      reviewMode,
-      { isBotHomeOnly: false }
-    )
+    const refreshedScope = isPairedRemote
+      ? {
+          preview: {
+            requestedScope: reviewScope,
+            effectiveMode: reviewScope === 'conversation' ? ('conversation' as const) : ('remote' as const),
+            isGit: true,
+            hasUncommitted: false,
+            hasBranchCommits: false,
+            uncommittedCount: 0,
+            branchCommitCount: 0,
+            summary: current.resolvedScopeSummary || `Remote host (${current.targetRuntime?.kind === 'paired-remote' ? current.targetRuntime.environmentName : current.hostId}) — git scope resolved on remote host`,
+            scopeToken: current.scopeToken || `remote:${current.hostId}:${reviewScope}:${reviewMode}`
+          },
+          promptText: `Remote host — resolve ${reviewScope} scope natively on remote host.`,
+          headSha: current.headSha,
+          baselineDigest: current.baselineDigest
+        }
+      : await resolveGitScopeAsync(
+          current.workspacePath,
+          reviewScope,
+          current.workspaceId,
+          reviewMode,
+          { isBotHomeOnly: false }
+        )
 
     const priorPlan = resolveEffectiveFixPlan(current)
     const archivedHistory = collectCycleFixHistory(current)
@@ -4684,6 +5261,44 @@ export async function continueNextRound(options: ContinueNextRoundOptions): Prom
         path: promoted.workspacePath
       })
       atomicWriteFile(path.join(pointersDir, `${wsKey}.json`), JSON.stringify({ clientRequestId: promotedClientRequestId }))
+    }
+
+    if (isPairedRemote) {
+      const fedRes = await dispatchRemoteFederatedCoordinator({
+        run: persistedRun,
+        config: options.config,
+        catalog: options.catalog,
+        uiLocale,
+        invoke: effectiveInvoke,
+        reportDir,
+        specFilename: `coordinator-continue-readonly-r${nextRound}.md`,
+        receiptFilename: `receipt-coordinator-continue-readonly-r${nextRound}.json`,
+        continuation: {
+          previousRunId: current.runId,
+          previousRound: fromRound,
+          ...(current.remoteReportDir ? { remoteReportDir: current.remoteReportDir } : {}),
+          ...(trimmedNote ? { ownerNote: trimmedNote } : {}),
+          fixAndReReview: false,
+          ...(diskLedger ? { previousLedgerSummary: summarizeLedgerForRemoteContinuation(diskLedger) } : {})
+        }
+      })
+      const finalRemoteRun = mutateRunMeta(reportDir, (disk) => {
+        disk.coordinator = structuredClone(fedRes.coordinator)
+        if (fedRes.coordinatorDispatchId) disk.coordinatorDispatchId = fedRes.coordinatorDispatchId
+        if (fedRes.orchestrationRunId) disk.orchestrationRunId = fedRes.orchestrationRunId
+        for (const item of disk.launched) {
+          item.status = fedRes.dispatchStatus
+          item.stage = fedRes.dispatchStage
+          if (fedRes.dispatchError) item.error = fedRes.dispatchError
+          item.recovery = fedRes.receiptPath
+        }
+        disk.dispatchSettled = true
+        return true
+      })
+      const snap = structuredClone(finalRemoteRun)
+      try { options.notify?.(structuredClone(snap)) } catch { /* ignore */ }
+      try { options.onSettled?.(structuredClone(snap)) } catch { /* ignore */ }
+      return snap
     }
 
     // Write per-reviewer strictly read-only specs inside round-<nextRound>/ (referencing owner-notes.md by path only).

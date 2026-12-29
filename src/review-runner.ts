@@ -80,10 +80,18 @@ export {
 } from './runner/retry-plan'
 
 export {
-  buildContinuationCoordinatorSpecMarkdown, buildCoordinatorSpecMarkdown, buildReadOnlyContinuationCoordinatorSpecMarkdown, buildReviewSpecMarkdown, launchCapabilities,
+  buildContinuationCoordinatorSpecMarkdown, buildCoordinatorSpecMarkdown, buildReadOnlyContinuationCoordinatorSpecMarkdown, buildRemoteFederatedCoordinatorSpecMarkdown, buildReviewSpecMarkdown, launchCapabilities,
   launchSettings, resolveEffectiveServiceTier, resolveOrchestrationModelEffortArgs, SAFE_SERVICE_TIER_RE,
-  type OrcaCliModelEffortArgs
+  type OrcaCliModelEffortArgs, type RemoteFederatedSpecOptions
 } from './runner/spec'
+
+export {
+  REMOTE_BUNDLE_FILENAME, REMOTE_PROGRESS_PREFIX, applyRemoteProgressToRun, isAllowedRemoteSectionFilename,
+  materializeRemoteFederatedBundle, parseRemoteFederatedBundle, parseRemoteProgressNote,
+  type ParsedRemoteFederatedBundle, type ParseRemoteFederatedBundleResult,
+  type RemoteBundleFixSummary, type RemoteBundleSlotResult, type RemoteProgressPayload,
+  type RemoteProgressSlotUpdate
+} from './runner/remote-federation'
 
 export {
   RunRevisionConflictError, clearWorkspaceRun, getRunStatus, latestWorkspaceRun,

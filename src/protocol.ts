@@ -118,8 +118,8 @@ export type CrDesignDocRef = {
   relPath?: string
   name: string
   isExternal: boolean
-  snapshotPath: string
-  sha256: string
+  snapshotPath?: string
+  sha256?: string
   bytes: number
   lineCount: number
 }
@@ -844,6 +844,12 @@ export type CrCoordinatorInfo = {
   orchestrationRunId?: string
   deliveredAt?: number
   note?: string
+  sessionClosedAt?: number
+  sessionCloseStatus?: SessionCloseStatus
+  sessionCloseError?: string
+  sessionCloseDeferredAt?: number
+  sessionCloseLastAttemptAt?: number
+  sessionCloseAttempts?: number
 }
 
 export type CrCoordinatorDispatchEntry = {
@@ -1366,6 +1372,7 @@ export type CrReviewLaunchResult = {
   remoteReportDir?: string
   remoteWorkspaceSelector?: string
   coordinatorDispatchId?: string
+  orchestrationRunId?: string
   remoteCapabilities?: CrRemoteCapabilities
   remoteWarnings?: string[]
   kind: 'folder' | 'worktree'

@@ -1365,9 +1365,13 @@ export function buildRunSummaryMarkdown(
   }
   if (Array.isArray(run.designDocs)) {
     for (const doc of run.designDocs) {
-      const relSnap = path.relative(run.reportDir, doc.snapshotPath).replace(/\\/g, '/')
-      if (relSnap && !relSnap.startsWith('..') && resolveRegularFileInsideDir(run.reportDir, doc.snapshotPath)) {
-        lines.push(`- Design doc (${doc.relPath || doc.name}): [\`${relSnap}\`](./${relSnap})`)
+      if (doc.snapshotPath) {
+        const relSnap = path.relative(run.reportDir, doc.snapshotPath).replace(/\\/g, '/')
+        if (relSnap && !relSnap.startsWith('..') && resolveRegularFileInsideDir(run.reportDir, doc.snapshotPath)) {
+          lines.push(`- Design doc (${doc.relPath || doc.name}): [\`${relSnap}\`](./${relSnap})`)
+        }
+      } else if (doc.relPath || doc.inputPath) {
+        lines.push(`- Design doc (${doc.name}): \`${doc.relPath || doc.inputPath}\``)
       }
     }
   }

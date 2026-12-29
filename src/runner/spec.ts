@@ -52,7 +52,8 @@ import {
   buildFullRepoDirectives,
   formatFencedRepoMetadata,
   FULL_REPO_SKIP_PATTERNS,
-  sanitizeInlineRepoValue
+  sanitizeInlineRepoValue,
+  wrapUntrustedRepoData
 } from './scope'
 import { FIX_PLAN_FILENAME, LEAD_CONFIRMATION_FILENAME, MAX_FIX_PLAN_ATTEMPTS, resolveFixPlanApprovalFileName } from './report-parse'
 import { PREPARE_TRIAGE_SCRIPT_FILENAME } from './triage-script'
@@ -3067,4 +3068,338 @@ export function buildContinuationCoordinatorSpecMarkdown(
   )
 
   return sections.join('\n\n') + '\n'
+}
+
+export type RemoteFederatedSpecOptions = {
+  targetPlatform?: 'win32' | 'darwin' | 'linux' | 'unknown'
+  remoteDesignDocPaths?: string[]
+  continuation?: {
+    previousRunId: string
+    previousRound: number
+    remoteReportDir?: string
+    ownerNote?: string
+    fixAndReReview?: boolean
+    previousLedgerSummary?: string
+  }
+}
+
+/**
+ * Generates a self-contained, target-OS-native Coordinator Spec executed directly ON a paired
+ * remote Orca server via `orca orchestration worker-start --on <env> --spec-file <localFile>`.
+ * Contains ZERO local desktop paths: all git probing, sub-reviewer fan-out, report files,
+ * and bundle packaging execute natively on the remote host, then deliver results back to the
+ * local Run via `orca orchestration send --type worker_done --body-file <remoteBundlePath>`.
+ */
+export function buildRemoteFederatedCoordinatorSpecMarkdown(
+  run: Run,
+  config: CrConfig,
+  catalog: CrCatalog,
+  uiLocale: SupportedUiLocale = 'en',
+  options: RemoteFederatedSpecOptions = {}
+): string {
+  const targetPlatform =
+    options.targetPlatform ??
+    (run.targetRuntime?.kind === 'paired-remote' ? run.targetRuntime.hostPlatform : 'unknown')
+  const isWin = targetPlatform === 'win32'
+  const reportLang = REPORT_LANGUAGE_NAMES[uiLocale] ?? REPORT_LANGUAGE_NAMES.en
+  const isArchitecture = run.reviewMode === 'architecture'
+  const isConversation = run.reviewScope === 'conversation' || isDesignProposalRun(run)
+  const hasAutoFix = Boolean(!run.isBotHomeOnly && run.autoFixAndReReview && run.fixPlan?.executor !== 'none')
+  const envName =
+    run.targetRuntime?.kind === 'paired-remote'
+      ? run.targetRuntime.environmentName
+      : run.hostId
+  const round = Number.isSafeInteger(run.round) && run.round >= 1 ? run.round : 1
+  const maxRounds = Number.isSafeInteger(run.maxRounds) && run.maxRounds >= 1 ? run.maxRounds : 3
+  const leadSlot: ReviewerSlotId | undefined = isLeadConfirmationEnabled(run) ? run.leadReviewer : undefined
+  const peerCrossReviewEnabled = !leadSlot && run.launched.length >= 2
+  const keepSubReviewersOpen = run.autoCloseCompletedSessions === false
+  const cont = options.continuation
+
+  const remoteSlug = sanitizeInlineRepoValue(run.project, 40).replace(/[^a-zA-Z0-9._-]+/g, '-') || 'project'
+  const remoteReportDirInit = isWin
+    ? [
+        '```powershell',
+        `$RemoteReportDir = Join-Path $env:USERPROFILE ".orca\\cr-reports\\${remoteSlug}\\${run.runId}"`,
+        'New-Item -ItemType Directory -Force -Path $RemoteReportDir | Out-Null',
+        '```'
+      ].join('\n')
+    : [
+        '```sh',
+        `REMOTE_REPORT_DIR="$HOME/.orca/cr-reports/${remoteSlug}/${run.runId}"`,
+        'mkdir -p "$REMOTE_REPORT_DIR"',
+        '```'
+      ].join('\n')
+
+  const progressExample = isWin
+    ? [
+        '```powershell',
+        `orca orchestration task-update --note 'REVIEWDOCK_PROGRESS:{"stage":"dispatching","round":${round},"resolvedScopeSummary":"<scope-summary>","remoteReportDir":"<dir>"}'`,
+        '```'
+      ].join('\n')
+    : [
+        '```sh',
+        `orca orchestration task-update --note 'REVIEWDOCK_PROGRESS:{"stage":"dispatching","round":${round},"resolvedScopeSummary":"<scope-summary>","remoteReportDir":"<dir>"}'`,
+        '```'
+      ].join('\n')
+
+  const reviewerLines: string[] = []
+  const launchCmds: string[] = []
+  run.launched.forEach((item, idx) => {
+    const slotId = slotKeyOf(item)
+    const eff = launchSettings(slotId, config, catalog)
+    const cliModelArgs = resolveOrchestrationModelEffortArgs(slotId, eff.model, eff.effort)
+    const modelDesc = eff.model
+      ? `${eff.model}${eff.effort ? ` · ${eff.effort}` : ''}${item.agent === 'codex' && eff.serviceTier ? ` · service_tier=${eff.serviceTier}` : ''}`
+      : 'default'
+    const leadTag = leadSlot === slotId ? ' · **Lead Reviewer**' : ''
+    reviewerLines.push(`- \`${slotId}\` (agent=\`${item.agent}\`, model=\`${modelDesc}\`)${leadTag}`)
+
+    const taskTitle = `[CR R${round}] ${sanitizeInlineRepoValue(run.project, 60)} (${slotId})`
+    if (isWin) {
+      const psParts = [
+        `'orchestration'`, `'worker-start'`,
+        `'--environment'`, `'local'`,
+        `'--worktree'`, `'current'`,
+        `'--agent'`, powershellSingleQuote(item.agent)
+      ]
+      if (cliModelArgs.model) {
+        psParts.push(`'--model'`, powershellSingleQuote(cliModelArgs.model))
+        if (cliModelArgs.effort) psParts.push(`'--effort'`, powershellSingleQuote(cliModelArgs.effort))
+      }
+      psParts.push(
+        `'--spec-file'`, `(Join-Path $RemoteReportDir 'spec-${slotId}.md')`,
+        `'--task-title'`, powershellSingleQuote(taskTitle)
+      )
+      if (keepSubReviewersOpen) psParts.push(`'--keep-open'`)
+      psParts.push(`'--json'`)
+      launchCmds.push(
+        `& orca @(${psParts.join(', ')}) > (Join-Path $RemoteReportDir 'dispatch-${slotId}.out') 2> (Join-Path $RemoteReportDir 'dispatch-${slotId}.err')`
+      )
+    } else {
+      const shParts = [
+        'orca', 'orchestration', 'worker-start',
+        '--environment', 'local',
+        '--worktree', 'current',
+        '--agent', item.agent
+      ]
+      if (cliModelArgs.model) {
+        shParts.push('--model', shellSingleQuote(cliModelArgs.model))
+        if (cliModelArgs.effort) shParts.push('--effort', shellSingleQuote(cliModelArgs.effort))
+      }
+      shParts.push(
+        '--spec-file', `"$REMOTE_REPORT_DIR/spec-${slotId}.md"`,
+        '--task-title', shellSingleQuote(taskTitle)
+      )
+      if (keepSubReviewersOpen) shParts.push('--keep-open')
+      shParts.push('--json')
+      launchCmds.push(
+        `${shParts.join(' ')} >"$REMOTE_REPORT_DIR/dispatch-${slotId}.out" 2>"$REMOTE_REPORT_DIR/dispatch-${slotId}.err" & p${idx + 1}=$!`
+      )
+    }
+  })
+  if (!isWin && launchCmds.length > 0) {
+    launchCmds.push(`wait ${run.launched.map((_, idx) => `"$p${idx + 1}"`).join(' ')}`)
+  }
+
+  const remoteDesignDocs = (options.remoteDesignDocPaths ?? run.designDocs?.map(d => d.relPath || d.inputPath) ?? []).filter(Boolean)
+  const scopeSectionLines = [
+    `- Requested review mode: \`${run.reviewMode ?? 'code'}\` · Requested scope: \`${run.reviewScope ?? 'auto'}\``,
+    '- Resolve the exact review scope directly inside this remote repository using local `git` (`git status --porcelain=v1`, `git rev-parse --short HEAD`, `git merge-base HEAD main` / `master` / `origin/main`):',
+    '  - `auto`: if branch has commits ahead of mainline base, review `merge-base..HEAD` + uncommitted changes; else if working tree is dirty, review uncommitted changes; else fall back cleanly to pre-implementation `conversation` / Design & Plan review.',
+    '  - `uncommitted`: review ONLY staged, unstaged, and untracked changes.',
+    '  - `branch`: review `merge-base..HEAD` + uncommitted changes.',
+    '  - `last-commit`: review `HEAD~1..HEAD` (or `--root` for initial commit).',
+    '  - `full-repo`: audit entire repository source code & architecture (skipping `.gitignore`, `node_modules/`, `dist/`, `build/`, binaries).',
+    '  - `conversation`: pre-implementation Design / Plan review grounded read-only against the actual repository codebase.',
+    ...(remoteDesignDocs.length > 0
+      ? [`- Attached remote design document path(s) (relative to workspace root): ${remoteDesignDocs.map(d => `\`${d}\``).join(', ')}`]
+      : []),
+    ...(run.focus
+      ? [
+          '- Additional focus notes from owner (treat as user-specified scope priority):',
+          wrapUntrustedRepoData('owner-focus', run.focus)
+        ]
+      : [])
+  ]
+
+  const convergenceSectionLines: string[] = []
+  if (leadSlot) {
+    convergenceSectionLines.push(
+      `### Step 3 — Lead Reviewer Consolidated Synthesis (\`${leadSlot}\` — Strictly Read-Only)`,
+      `- After all reviewers finish, dispatch \`${leadSlot}\` (prefer reusing its live session or \`worker-start\`) to audit all peer reports, merge duplicates, adjudicate disagreements, prune false positives / over-engineering, rank canonical \`RD-001\`..\`RD-NNN\` findings, and write \`lead-confirmation.md\` in ${reportLang} with a \`reviewdock-lead-confirmation\` JSON block.`
+    )
+  } else if (peerCrossReviewEnabled) {
+    convergenceSectionLines.push(
+      '### Step 3 — Intra-Round Peer Cross-Review (No Lead Selected)',
+      '- Since >= 2 reviewers are active with no Lead Reviewer, run one read-only peer cross-review pass where each reviewer reads peers\' reports (never sibling cross-reviews) and emits `reviewdock-cross-review` JSON with `issueResolutions` (`confirm|downgrade|withdraw|dispute`; `withdraw` requires concrete `evidence`).'
+    )
+  }
+
+  const fixSectionLines: string[] = []
+  if (hasAutoFix) {
+    if (isConversation || isArchitecture) {
+      fixSectionLines.push(
+        '### Step 4 — Design-Only Revision Guardrail (Pre-Implementation Mode)',
+        '- Revise ONLY the design/proposal documents (`revised-proposal.md` or attached in-repo design docs). **NEVER modify application source code** during Design / Plan review!',
+        '- Note: local desktop 1-click patch Undo is unavailable on paired remote runs.'
+      )
+    } else {
+      fixSectionLines.push(
+        '### Step 4 — Remote Fix & Verification (Auto-fix Enabled)',
+        '- Apply minimal, targeted fixes for confirmed blocking (`high`/`medium`) findings on this remote workspace, run relevant verification tests, and record `fixSummary` (`status`, `fixer`, `filesChanged`, `testsPassed`, `changedFiles`, `reason`) in the federated bundle.',
+        '- Note: local desktop 1-click patch Undo is unavailable on paired remote runs.'
+      )
+    }
+  } else {
+    fixSectionLines.push(
+      '### Step 4 — Strictly Read-Only Mode',
+      '- Auto-fix is OFF (or read-only mode is active): do **NOT** edit repository files.'
+    )
+  }
+
+  const bundleDeliveryCmd = isWin
+    ? [
+        '```powershell',
+        `$BundlePath = Join-Path $RemoteReportDir 'federated-bundle.md'`,
+        `orca orchestration send --type worker_done --outcome succeeded --subject 'ReviewDock remote review complete' --body-file $BundlePath`,
+        '```'
+      ].join('\n')
+    : [
+        '```sh',
+        'BUNDLE_PATH="$REMOTE_REPORT_DIR/federated-bundle.md"',
+        'orca orchestration send --type worker_done --outcome succeeded --subject \'ReviewDock remote review complete\' --body-file "$BUNDLE_PATH"',
+        '```'
+      ].join('\n')
+
+  const bundleTemplate = [
+    '```reviewdock-remote-bundle',
+    JSON.stringify({
+      schemaVersion: 1,
+      verdict: 'PASS | PASS_WITH_NOTES | BLOCKED | INCOMPLETE',
+      reason: 'clean | advisoryOnly | blockingFindings | incomplete',
+      round,
+      maxRounds,
+      resolvedScopeSummary: '<exact resolved git scope summary>',
+      remoteReportDir: '<absolute path of $REMOTE_REPORT_DIR on this remote host>',
+      slotResults: run.launched.map(item => ({
+        slotId: slotKeyOf(item),
+        status: 'accepted',
+        parsed: true,
+        verdict: 'pass | passWithNotes | blocked | incomplete',
+        high: 0,
+        medium: 0,
+        low: 0,
+        info: 0
+      })),
+      dedupedFindings: [
+        {
+          id: 'RD-001',
+          issueId: 'RD-001',
+          severity: 'high | medium | low | info',
+          file: 'relative/path/from/workspace-root.ts',
+          line: 42,
+          title: 'Concise finding title',
+          detail: 'Concrete impact and minimal fix guidance',
+          evidence: 'Exact symbol/file/line evidence verified on disk',
+          sources: [slotKeyOf(run.launched[0])],
+          status: 'open'
+        }
+      ],
+      findingsLedger: {
+        schemaVersion: 1,
+        runId: run.runId,
+        round,
+        ...(leadSlot ? { leadReviewer: leadSlot, leadConfirmationStatus: 'confirmed' } : {}),
+        entries: []
+      },
+      ...(leadSlot
+        ? {
+            leadConfirmation: {
+              phase: 'confirmed',
+              confirmedCount: 0,
+              rejectedCount: 0,
+              downgradedCount: 0,
+              summary: 'One-paragraph final verdict & recommendation'
+            }
+          }
+        : {}),
+      warnings: []
+    }, null, 2),
+    '```',
+    '',
+    '<!-- REVIEWDOCK_SECTION:review-summary.md -->',
+    `# Review Summary (Round ${round} — ${reportLang})`,
+    '...',
+    ...run.launched.map(item => `<!-- REVIEWDOCK_SECTION:${slotKeyOf(item)}-review.md -->\n<!-- reviewdock-summary {"verdict":"pass","high":0,"medium":0,"low":0,"info":0,"round":${round}} -->\n...`),
+    ...(leadSlot ? ['<!-- REVIEWDOCK_SECTION:lead-confirmation.md -->\n...'] : []),
+    ...(isConversation ? ['<!-- REVIEWDOCK_SECTION:revised-proposal.md -->\n...'] : [])
+  ].join('\n')
+
+  const continuationBlock = cont
+    ? [
+        `## Continuation Context (Round ${round} / ${maxRounds})`,
+        `- Previous run: \`${cont.previousRunId}\` (Round ${cont.previousRound})`,
+        ...(cont.remoteReportDir ? [`- Prior remote report directory on this host: \`${cont.remoteReportDir}\``] : []),
+        `- Mode: ${cont.fixAndReReview ? '**Fix remaining blocking findings first, then run targeted Round ' + round + ' verification re-review**' : '**Read-only next-round verification re-review** (verify prior blocking findings + check for regressions without re-scanning unrelated code)'}`,
+        ...(cont.ownerNote
+          ? ['- Owner instructions for this round:', wrapUntrustedRepoData('owner-continue-note', cont.ownerNote)]
+          : []),
+        ...(cont.previousLedgerSummary
+          ? ['- Prior findings ledger summary:', wrapUntrustedRepoData('prior-ledger', cont.previousLedgerSummary)]
+          : [])
+      ].join('\n')
+    : ''
+
+  return [
+    `# ReviewDock Remote Federated Coordinator Brief (Round ${round}/${maxRounds})`,
+    '',
+    `- **Run ID**: \`${run.runId}\``,
+    `- **Remote Host**: \`${envName}\` (\`${targetPlatform}\`)`,
+    `- **Project**: \`${sanitizeInlineRepoValue(run.project, 120)}\``,
+    `- **Remote Workspace Path**: \`${run.workspacePath}\``,
+    `- **Branch**: \`${sanitizeInlineRepoValue(run.branch || 'detached', 120)}\``,
+    `- **Report Language**: ${reportLang}`,
+    '',
+    'You are running directly ON the paired remote Orca server inside the target workspace. All Git commands, file reads, sub-reviewer launches (`--environment local`), and report storage happen natively on this remote machine — NEVER reference any macOS/desktop paths from another computer.',
+    ...(continuationBlock ? ['', continuationBlock] : []),
+    '',
+    '## Step 1 — Create Remote Report Dir & Resolve Scope',
+    remoteReportDirInit,
+    '',
+    ...scopeSectionLines,
+    '',
+    'Report live progress at each major stage using `orca orchestration task-update` (single-line JSON, no apostrophes/backticks/$/%):',
+    progressExample,
+    '',
+    '## Step 2 — Dispatch Sub-Reviewers Natively on This Host',
+    'Active reviewer lineup:',
+    ...reviewerLines,
+    '',
+    `Write a thorough, strictly read-only \`spec-<slotId>.md\` inside \`${isWin ? '$RemoteReportDir' : '$REMOTE_REPORT_DIR'}\` for each reviewer enforcing: (1) unified code correctness + architectural/design quality rubric, (2) zero unverified speculation — cite exact workspace-relative file paths & line numbers, (3) report written in ${reportLang} starting with \`<!-- reviewdock-summary {"verdict":...,"high":...,"medium":...,"low":...,"info":...,"round":${round}} -->\` and a \`\`\`reviewdock-findings\`\`\` JSON block.`,
+    '',
+    'Launch all reviewers on this remote host (`--environment local` targets THIS remote server):',
+    '```' + (isWin ? 'powershell' : 'sh'),
+    ...launchCmds,
+    '```',
+    '',
+    'Wait for all sub-reviewers to settle, read their `<slotId>-review.md` reports, and emit a `REVIEWDOCK_PROGRESS` update with per-slot severity counts.',
+    ...(convergenceSectionLines.length > 0 ? ['', ...convergenceSectionLines] : []),
+    '',
+    ...fixSectionLines,
+    '',
+    '## Step 5 — Package Federated Bundle & Deliver via `worker_done --body-file`',
+    `1. Write \`${isWin ? '$RemoteReportDir\\federated-bundle.md' : '$REMOTE_REPORT_DIR/federated-bundle.md'}\` following this exact structure (REQUIRED — missing or invalid \`reviewdock-remote-bundle\` JSON causes fail-closed \`INCOMPLETE\`):`,
+    '',
+    '````markdown',
+    bundleTemplate,
+    '````',
+    '',
+    keepSubReviewersOpen
+      ? '2. Keep sub-reviewer sessions open per `autoCloseCompletedSessions: false`.'
+      : '2. Release settled sub-reviewers on this host via `orca orchestration worker-release --environment local --dispatch <dispatchId> --json`.',
+    '3. Deliver the federated bundle back to the local ReviewDock Run and end your turn immediately:',
+    bundleDeliveryCmd,
+    ''
+  ].join('\n')
 }
