@@ -3,7 +3,16 @@ import * as fs from 'node:fs'
 import * as path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { OrcaWorkerApi } from 'orca/worker'
-import { detectOrcaUiLocale, discoverCatalog } from './catalog'
+import {
+  checkRemoteReviewDockInstalled,
+  clearRemoteDiscoveryCaches,
+  detectOrcaUiLocale,
+  discoverCatalog,
+  discoverRemoteCatalog,
+  listPairedEnvironments,
+  readActiveWorkspaceExecutionHost,
+  resolveRemoteWorktreeById
+} from './catalog'
 import {
   baseAgentOf,
   buildStandardChoice,
@@ -67,10 +76,13 @@ import type {
   CrFocusedWorkspaceMeta,
   CrFocusRunSessionResult,
   CrPresetApplyResult,
+  CrRemoteCapabilities,
+  CrRemoteHostError,
   CrReviewLaunchResult,
   CrReviewPolicy,
   CrRetryPreview,
   CrStateSnapshot,
+  CrTargetRuntime,
   CrWorkspaceProfile,
   DevinModelChoice,
   ReviewerSelection,
@@ -81,7 +93,7 @@ import type {
   StandardAgentId,
   SupportedUiLocale
 } from './protocol'
-import { attachAvailableRounds, buildRoundSnapshot, clearWorkspaceRun, continueFixAndReReview, continueNextRound, detectFocusedConversationForWorkspace, evaluateContinueFixAndReReview, execCli, finalizeRunLifecycle, type FocusedWorkspaceInfo, getActiveCodexLaunchSlots, getActiveDevinLaunchSlots, getRunStatus, hasActiveReviewForAgent, isConcreteBotWorkspacePath, isDesignProposalRun, isRunActive, latestWorkspaceRun, listWorkspaceDesignDocCandidates, markManagedAncestorStopped, MAX_DESIGN_DOCS, needsPostReviewFinalization, normalizeOwnerContinueNote, planRetryCarryForward, previewWorkspaceScopeAsync, probeRunLiveStates, readRunReportDocument, reapplyFixerPatch, reconcileExternalRunState, reconcileRunStatus, resolveActiveRunStartedAt, resolveEffectiveMaxRounds, resolveFixPlan, resolveGitScopeAsync, resolveNextRound, reuseRunRequest, revertFixerPatch, launchCapabilities, resolveOrcaCliBin, runMultiAgentReview, SAFE_SERVICE_TIER_RE, sameLocalWorkspacePath, selectWorkspace, setRunFindingDecision, signOffReviewRun, stopActiveReview, toRetryPreview, validateDesignDocPath, validateProjectReviewPath, verifyWorkspace, workspacePointerRun } from './review-runner'
+import { attachAvailableRounds, buildRoundSnapshot, clearWorkspaceRun, computeRemoteCapabilities, continueFixAndReReview, continueNextRound, createLocalTargetRuntime, createPairedRemoteTargetRuntime, detectFocusedConversationForWorkspace, evaluateContinueFixAndReReview, execCli, extractEnvironmentIdFromHostId, finalizeRunLifecycle, type FocusedWorkspaceInfo, getActiveCodexLaunchSlots, getActiveDevinLaunchSlots, getRunStatus, hasActiveReviewForAgent, isConcreteBotWorkspacePath, isDesignProposalRun, isPairedRemoteHostId, isRunActive, latestWorkspaceRun, listWorkspaceDesignDocCandidates, markManagedAncestorStopped, MAX_DESIGN_DOCS, needsPostReviewFinalization, normalizeOwnerContinueNote, normalizeRemoteWorkspacePath, planRetryCarryForward, previewWorkspaceScopeAsync, probeRunLiveStates, readRunReportDocument, reapplyFixerPatch, reconcileExternalRunState, reconcileRunStatus, resolveActiveRunStartedAt, resolveEffectiveMaxRounds, resolveFixPlan, resolveGitScopeAsync, resolveNextRound, reuseRunRequest, revertFixerPatch, launchCapabilities, resolveOrcaCliBin, runMultiAgentReview, SAFE_SERVICE_TIER_RE, sameLocalWorkspacePath, selectWorkspace, setRunFindingDecision, signOffReviewRun, stopActiveReview, toRetryPreview, validateDesignDocPath, validateProjectReviewPath, validateRemoteRelativePath, verifyWorkspace, workspacePointerRun } from './review-runner'
 
 export { extractCodexModelAndEffort, injectCodexServiceTierIntoCommand }
 
@@ -928,6 +940,10 @@ export default function activate(orca: OrcaWorkerApi): void {
     botWorkspace?: CrBotWorkspaceMeta
     coordinatorWorkspaceId?: string
     coordinatorWorkspacePath?: string
+    targetRuntime?: CrTargetRuntime
+    remoteCapabilities?: CrRemoteCapabilities
+    remoteCatalog?: CrCatalog
+    remoteError?: CrRemoteHostError
   }
 
   const safeBotDisplayName = (rawName: string | undefined, resolvedPath: string): string => {
@@ -989,6 +1005,25 @@ export default function activate(orca: OrcaWorkerApi): void {
   // L9: Resolve git --git-common-dir repoKey ONLY for the single focused workspace.
   const buildProfileCtxFromFocusedWorkspace = (w: FocusedWorkspaceInfo): WorkspaceProfileContext | null => {
     if (!w?.workspaceId || !w.path) return null
+    if (isPairedRemoteHostId(w.hostId)) {
+      const hostPlatform =
+        w.hostPlatform ??
+        (w.targetRuntime?.kind === 'paired-remote' ? w.targetRuntime.hostPlatform : 'unknown')
+      const norm = normalizeRemoteWorkspacePath(w.path, hostPlatform)
+      if (!norm.ok) return null
+      const ctx: WorkspaceProfileContext = {
+        workspaceId: w.workspaceId,
+        path: norm.normalized,
+        hostId: w.hostId,
+        hostPlatform: norm.hostPlatform,
+        ...(typeof w.projectId === 'string' && w.projectId.trim() ? { repoKey: `repo:${w.projectId.trim()}` } : {}),
+        displayName: w.displayName || w.project || undefined
+      }
+      workspaceCtxById.set(w.workspaceId, ctx)
+      const normId = normalizeHostWorkspaceId(w.workspaceId)
+      if (normId) workspaceCtxById.set(normId, ctx)
+      return ctx
+    }
     if (w.hostId !== 'local') return null
     const isBot = Boolean(w.isBotHomeOnly || (w.kind === 'folder' && (w.project === 'Bots' || isConcreteBotWorkspacePath(w.path))))
     if (isBot) {
@@ -1043,6 +1078,105 @@ export default function activate(orca: OrcaWorkerApi): void {
     }
   }
 
+  const tryResolvePairedRemoteFocusedContext = async (
+    ctx: { workspaceId?: string; displayName: string; branch: string },
+    list: { workspaces: WorkspaceListRow[]; truncated: boolean }
+  ): Promise<{ focusedCtx?: ResolvedFocusedContext; remoteError?: CrRemoteHostError } | null> => {
+    const matchedRemoteRow = ctx.workspaceId
+      ? list.workspaces.find(w => w.id === ctx.workspaceId && isPairedRemoteHostId(w.hostId))
+      : undefined
+    let hostId = matchedRemoteRow?.hostId ?? null
+    let targetWsId = ctx.workspaceId?.trim() || ''
+    if (!hostId) {
+      const execHost = readActiveWorkspaceExecutionHost()
+      if (execHost && isPairedRemoteHostId(execHost.executionHostId)) {
+        hostId = execHost.executionHostId
+        if (!targetWsId) targetWsId = execHost.workspaceKey || execHost.worktreeId || ''
+      }
+    }
+    if (!hostId || !isPairedRemoteHostId(hostId)) return null
+    const environmentId = extractEnvironmentIdFromHostId(hostId)
+    if (!environmentId) return null
+
+    const orcaBin = resolveOrcaCliBin()
+    const envs = await listPairedEnvironments(orcaBin).catch(() => [])
+    const matchedEnv = envs.find(e => e.id === environmentId || e.name === environmentId)
+    const environmentName = matchedEnv?.name || environmentId
+    const envPlatform = matchedEnv?.hostPlatform ?? 'unknown'
+
+    const worktreeRes = targetWsId
+      ? await resolveRemoteWorktreeById(orcaBin, environmentId, targetWsId)
+      : { ok: false as const, code: 'not-found' as const, error: `No active workspace selected on paired host "${environmentName}"` }
+
+    if (!worktreeRes.ok) {
+      return {
+        remoteError: {
+          code: worktreeRes.code,
+          hostId,
+          environmentId,
+          environmentName,
+          message:
+            worktreeRes.code === 'offline'
+              ? `Paired host "${environmentName}" is offline or unreachable.`
+              : worktreeRes.error
+        }
+      }
+    }
+
+    const wt = worktreeRes.worktree
+    const norm = normalizeRemoteWorkspacePath(wt.path, envPlatform)
+    if (!norm.ok) {
+      return {
+        remoteError: {
+          code: 'unsupported',
+          hostId,
+          environmentId,
+          environmentName,
+          message: norm.reason
+        }
+      }
+    }
+
+    const [remoteHooksInstalled, remoteCatRes] = await Promise.all([
+      checkRemoteReviewDockInstalled(orcaBin, environmentId).catch(() => false),
+      discoverRemoteCatalog(orcaBin, environmentId).catch(() => ({ ok: false as const, error: 'Catalog unavailable' }))
+    ])
+
+    const targetRuntime = createPairedRemoteTargetRuntime({
+      environmentId,
+      environmentName,
+      hostPlatform: norm.hostPlatform,
+      remoteReviewDockInstalled: remoteHooksInstalled
+    })
+    const remoteCapabilities = computeRemoteCapabilities(targetRuntime)
+    const remoteWorkspace: FocusedWorkspaceInfo = {
+      workspaceId: wt.id,
+      hostId: targetRuntime.hostId,
+      kind: wt.kind,
+      path: norm.normalized,
+      displayName: wt.displayName || ctx.displayName || wt.project,
+      project: wt.project || wt.displayName,
+      ...(wt.projectId ? { projectId: wt.projectId } : {}),
+      branch: wt.branch || ctx.branch || '',
+      targetRuntime,
+      environmentId,
+      environmentName,
+      hostPlatform: norm.hostPlatform,
+      remoteReviewDockInstalled: remoteHooksInstalled
+    }
+    return {
+      focusedCtx: {
+        rawWorkspace: remoteWorkspace,
+        targetWorkspace: remoteWorkspace,
+        isBotWorkspace: false,
+        isBotHomeOnly: false,
+        targetRuntime,
+        remoteCapabilities,
+        ...(remoteCatRes.ok ? { remoteCatalog: remoteCatRes.catalog } : {})
+      }
+    }
+  }
+
   const resolveFocusedContextFromList = (
     ctx: { workspaceId?: string; displayName: string; branch: string },
     list: { workspaces: WorkspaceListRow[]; truncated: boolean }
@@ -1062,7 +1196,8 @@ export default function activate(orca: OrcaWorkerApi): void {
         rawWorkspace,
         targetWorkspace: rawWorkspace,
         isBotWorkspace: false,
-        isBotHomeOnly: false
+        isBotHomeOnly: false,
+        targetRuntime: createLocalTargetRuntime()
       }
     }
     const botResolvedPath = (validBot as { ok: true; resolved: string }).resolved
@@ -1085,11 +1220,26 @@ export default function activate(orca: OrcaWorkerApi): void {
       targetWorkspace: botOnlyWorkspace,
       isBotWorkspace: true,
       isBotHomeOnly: true,
+      targetRuntime: createLocalTargetRuntime(),
       botWorkspace: {
         workspaceId: rawWorkspace.workspaceId,
         name: botName,
         path: botResolvedPath
       }
+    }
+  }
+
+  const resolveFocusedContextWithPairedFallback = async (
+    ctx: { workspaceId?: string; displayName: string; branch: string },
+    list: { workspaces: WorkspaceListRow[]; truncated: boolean }
+  ): Promise<{ focusedCtx: ResolvedFocusedContext | null; remoteError?: CrRemoteHostError }> => {
+    try {
+      return { focusedCtx: resolveFocusedContextFromList(ctx, list) }
+    } catch (localErr) {
+      const paired = await tryResolvePairedRemoteFocusedContext(ctx, list)
+      if (paired?.focusedCtx) return { focusedCtx: paired.focusedCtx }
+      if (paired?.remoteError) return { focusedCtx: null, remoteError: paired.remoteError }
+      throw localErr
     }
   }
 
@@ -1119,6 +1269,7 @@ export default function activate(orca: OrcaWorkerApi): void {
     wsCtx: WorkspaceProfileContext | null
     focusedCtx: ResolvedFocusedContext | null
     configSnap: ConfigSnapshot | null
+    remoteError?: CrRemoteHostError
   }> => {
     if (!orca.host.has('workspace.readContext') || !orca.host.has('workspace.list')) {
       return { wsCtx: null, focusedCtx: null, configSnap: pinnedConfigSnap ?? currentConfigSnapshot() }
@@ -1138,9 +1289,16 @@ export default function activate(orca: OrcaWorkerApi): void {
         if (!list || !Array.isArray(list.workspaces)) return { wsCtx: null, focusedCtx: null, configSnap: snapBefore }
         indexWorkspaceListRows(list.workspaces)
         const activeSnap = pinnedConfigSnap ?? currentConfigSnapshot()
-        const focusedCtx = resolveFocusedContextFromList(ctx, list)
-        const wsCtx = buildProfileCtxFromFocusedWorkspace(focusedCtx.targetWorkspace)
-        return { wsCtx, focusedCtx, configSnap: activeSnap }
+        const resolved = await resolveFocusedContextWithPairedFallback(ctx, list)
+        if (shouldRetryFocusedRead(generation, snapBefore, pinnedConfigSnap)) continue
+        if (resolved.remoteError) {
+          return { wsCtx: null, focusedCtx: null, configSnap: activeSnap, remoteError: resolved.remoteError }
+        }
+        if (!resolved.focusedCtx) {
+          return { wsCtx: null, focusedCtx: null, configSnap: activeSnap }
+        }
+        const wsCtx = buildProfileCtxFromFocusedWorkspace(resolved.focusedCtx.targetWorkspace)
+        return { wsCtx, focusedCtx: resolved.focusedCtx, configSnap: activeSnap }
       }
       return { wsCtx: null, focusedCtx: null, configSnap: pinnedConfigSnap ?? currentConfigSnapshot() }
     } catch {
@@ -1246,12 +1404,14 @@ export default function activate(orca: OrcaWorkerApi): void {
   const snapshot = (
     wsCtx?: WorkspaceProfileContext | null,
     focusedCtx?: ResolvedFocusedContext | null,
-    configSnap?: ConfigSnapshot | null
+    configSnap?: ConfigSnapshot | null,
+    remoteError?: CrRemoteHostError
   ): CrStateSnapshot => {
     const activeConfig = configSnap?.config ?? saved!.config
     const isStaleConfigSnap = Boolean(configSnap && saved && configSnap.etag !== saved.etag)
+    const activeCatalog = focusedCtx?.remoteCatalog ?? cachedCatalog
     const resolved = resolveEffectiveConfigForWorkspace(activeConfig, wsCtx ?? undefined)
-    const resolvedEffective = resolveConfigWithCatalog(resolved.config, cachedCatalog).config
+    const resolvedEffective = resolveConfigWithCatalog(resolved.config, activeCatalog).config
     const { workspaceProfiles: _profiles, botTargets: _botTargets, ...panelConfig } = resolvedEffective
     const workspaceProfile = {
       workspaceKey: resolved.workspaceKey,
@@ -1262,17 +1422,27 @@ export default function activate(orca: OrcaWorkerApi): void {
       focus: resolved.focus
     }
     const isBotWorkspace = Boolean(focusedCtx?.isBotWorkspace)
+    const effectiveRemoteError = remoteError ?? focusedCtx?.remoteError
+    const targetRuntime = focusedCtx?.targetRuntime
+    const isPairedRemote = targetRuntime?.kind === 'paired-remote'
+    const remoteCapabilities = isPairedRemote ? (focusedCtx?.remoteCapabilities ?? computeRemoteCapabilities(targetRuntime)) : undefined
+    const installedAgents = isPairedRemote ? activeCatalog.installedAgents : undefined
     const focusedWorkspaceMeta: CrFocusedWorkspaceMeta = {
       isBotWorkspace,
       ...(focusedCtx?.rawWorkspace?.workspaceId ? { workspaceId: focusedCtx.rawWorkspace.workspaceId } : {}),
-      ...(focusedCtx?.rawWorkspace?.displayName ? { name: focusedCtx.rawWorkspace.displayName } : {})
+      ...(focusedCtx?.rawWorkspace?.displayName ? { name: focusedCtx.rawWorkspace.displayName } : {}),
+      ...(isPairedRemote && focusedCtx?.rawWorkspace?.path ? { path: focusedCtx.rawWorkspace.path } : {}),
+      ...(isPairedRemote && focusedCtx?.rawWorkspace?.branch ? { branch: focusedCtx.rawWorkspace.branch } : {}),
+      ...(isPairedRemote && focusedCtx?.rawWorkspace?.hostId ? { hostId: focusedCtx.rawWorkspace.hostId } : {}),
+      ...(isPairedRemote ? { targetRuntime, remoteCapabilities } : {}),
+      ...(effectiveRemoteError ? { remoteError: effectiveRemoteError } : {})
     }
     const botWorkspaceMeta = isBotWorkspace ? focusedCtx?.botWorkspace : undefined
     const nextBotWorkspaceId = botWorkspaceMeta ? botWorkspaceMeta.workspaceId : null
     let snapRevision = isStaleConfigSnap && configSnap ? configSnap.revision : revision
     if (!isStaleConfigSnap) {
       // 面板修订号反映当前工作区可见的变化。磁盘修订号和其他工作区的使用时间不参与比较。
-      const visibleProfile = JSON.stringify([workspaceProfile, botWorkspaceMeta ?? null, { ...panelConfig, revision: 0 }])
+      const visibleProfile = JSON.stringify([workspaceProfile, botWorkspaceMeta ?? null, targetRuntime ?? null, effectiveRemoteError ?? null, { ...panelConfig, revision: 0 }])
       if (
         lastVisibleProfile !== undefined &&
         (resolved.workspaceKey !== lastSnapshotWorkspaceKey || nextBotWorkspaceId !== lastSnapshotBotWorkspaceId)
@@ -1298,11 +1468,14 @@ export default function activate(orca: OrcaWorkerApi): void {
       revision: snapRevision,
       uiLocale,
       launchCapabilities,
-      catalog: cachedCatalog,
+      catalog: activeCatalog,
       configPath: getConfigPath(),
       pluginVersion,
       workspaceProfile,
       focusedWorkspace: focusedWorkspaceMeta,
+      ...(isPairedRemote ? { targetRuntime, remoteCapabilities } : {}),
+      ...(installedAgents ? { installedAgents } : {}),
+      ...(effectiveRemoteError ? { remoteError: effectiveRemoteError } : {}),
       isBotWorkspace,
       ...(botWorkspaceMeta ? { botWorkspace: botWorkspaceMeta } : {}),
       ...(retryPreview ? { retryPreview } : {})
@@ -1402,12 +1575,13 @@ export default function activate(orca: OrcaWorkerApi): void {
       assertEditSnapshotStillCurrent(base, expectedRevision)
       const resolved = resolveEffectiveConfigForWorkspace(currentGlobal, wsCtx ?? undefined)
       assertExpectedWorkspaceMatch(expectedWorkspaceKey, resolved.workspaceKey)
+      const activeCatalog = focusedCtx?.remoteCatalog ?? cachedCatalog
       const { nextEffective: rawNextEffective, focus, includeLayout } = mutate(
-        resolveConfigWithCatalog(resolved.config, cachedCatalog).config,
+        resolveConfigWithCatalog(resolved.config, activeCatalog).config,
         currentGlobal,
         wsCtx
       )
-      const nextEffective = resolveConfigWithCatalog(rawNextEffective, cachedCatalog).config
+      const nextEffective = resolveConfigWithCatalog(rawNextEffective, activeCatalog).config
       if (wsCtx && resolved.workspaceKey) {
         const now = Date.now()
         const existingEntry = findDirectWorkspaceProfile(currentGlobal, resolved.workspaceKey, wsCtx.workspaceId)
@@ -1485,8 +1659,8 @@ export default function activate(orca: OrcaWorkerApi): void {
       try {
         reloadSnapshot()
         maybeRecheckDegradedCatalog()
-        const { wsCtx, focusedCtx, configSnap } = await tryResolveFocusedState()
-        const snap = snapshot(wsCtx, focusedCtx, configSnap)
+        const { wsCtx, focusedCtx, configSnap, remoteError } = await tryResolveFocusedState()
+        const snap = snapshot(wsCtx, focusedCtx, configSnap, remoteError)
         orca.panels.post('cr.stateChanged', snap)
         await syncStatusBar(wsCtx, focusedCtx)
       } catch {
@@ -1510,21 +1684,22 @@ export default function activate(orca: OrcaWorkerApi): void {
     if (maybeRecheckDegradedCatalog()) {
       void syncFollowLatestMirrorsToDisk()
     }
-    const { wsCtx, focusedCtx, configSnap } = await tryResolveFocusedState()
-    const snap = snapshot(wsCtx, focusedCtx, configSnap)
+    const { wsCtx, focusedCtx, configSnap, remoteError } = await tryResolveFocusedState()
+    const snap = snapshot(wsCtx, focusedCtx, configSnap, remoteError)
     void syncStatusBar(wsCtx, focusedCtx)
     return snap
   })
 
   const refreshCatalog = async (): Promise<CrStateSnapshot> => {
     reloadSnapshot()
+    clearRemoteDiscoveryCaches()
     cachedCatalog = discoverCatalog()
     lastCatalogCheckAt = Date.now()
     uiLocale = detectOrcaUiLocale()
     await syncFollowLatestMirrorsToDisk()
     revision++
-    const { wsCtx, focusedCtx, configSnap } = await tryResolveFocusedState()
-    const snap = snapshot(wsCtx, focusedCtx, configSnap)
+    const { wsCtx, focusedCtx, configSnap, remoteError } = await tryResolveFocusedState()
+    const snap = snapshot(wsCtx, focusedCtx, configSnap, remoteError)
     orca.panels.post('cr.stateChanged', snap)
     await syncStatusBar(wsCtx, focusedCtx)
     return snap
@@ -2250,8 +2425,14 @@ export default function activate(orca: OrcaWorkerApi): void {
         indexWorkspaceListRows(list.workspaces)
       }
       const activeSnap = pinnedConfigSnap ?? currentConfigSnapshot()
+      const resolved = await resolveFocusedContextWithPairedFallback(ctx, list)
+      if (shouldRetryFocusedRead(generation, snapBefore, pinnedConfigSnap)) continue
+      if (resolved.remoteError) {
+        throw Error(`REMOTE_HOST_${resolved.remoteError.code.toUpperCase()}: ${resolved.remoteError.message}`)
+      }
+      if (!resolved.focusedCtx) throw Error('Could not uniquely identify the focused workspace. Please select a project again.')
       return {
-        focusedCtx: resolveFocusedContextFromList(ctx, list),
+        focusedCtx: resolved.focusedCtx,
         configSnap: activeSnap
       }
     }
@@ -2262,8 +2443,13 @@ export default function activate(orca: OrcaWorkerApi): void {
       indexWorkspaceListRows(list.workspaces)
     }
     const activeSnap = pinnedConfigSnap ?? currentConfigSnapshot()
+    const resolved = await resolveFocusedContextWithPairedFallback(ctx, list)
+    if (resolved.remoteError) {
+      throw Error(`REMOTE_HOST_${resolved.remoteError.code.toUpperCase()}: ${resolved.remoteError.message}`)
+    }
+    if (!resolved.focusedCtx) throw Error('Could not uniquely identify the focused workspace. Please select a project again.')
     return {
-      focusedCtx: resolveFocusedContextFromList(ctx, list),
+      focusedCtx: resolved.focusedCtx,
       configSnap: activeSnap
     }
   }
@@ -2708,6 +2894,66 @@ export default function activate(orca: OrcaWorkerApi): void {
     const currentGlobal = configSnap?.config ?? saved!.config
     const workspace = focusedCtx.targetWorkspace
     const isBotHomeOnly = focusedCtx.isBotHomeOnly
+    if (isPairedRemoteHostId(workspace.hostId)) {
+      const targetRuntime = focusedCtx.targetRuntime ?? workspace.targetRuntime
+      const remoteCapabilities = focusedCtx.remoteCapabilities ?? computeRemoteCapabilities(targetRuntime)
+      const wsCtx = buildProfileCtxFromFocusedWorkspace(workspace)
+      const resolvedProfile = resolveEffectiveConfigForWorkspace(currentGlobal, wsCtx ?? undefined)
+      const effective = resolvedProfile.config
+      const requestedScope: ReviewScopeMode = isReviewScopeMode(input?.scope)
+        ? input!.scope
+        : (effective.reviewPolicy.reviewScope ?? DEFAULT_REVIEW_SCOPE)
+      const requestedMode: ReviewMode = isReviewMode(input?.mode)
+        ? input!.mode
+        : normalizeReviewMode(effective.reviewMode)
+      const envName =
+        (targetRuntime?.kind === 'paired-remote' ? targetRuntime.environmentName : workspace.environmentName) ||
+        workspace.hostId
+      const effectiveMode =
+        requestedScope === 'conversation'
+          ? 'conversation'
+          : requestedScope === 'full-repo'
+            ? 'full-repo'
+            : requestedScope === 'branch'
+              ? 'branch'
+              : requestedScope === 'last-commit'
+                ? 'last-commit'
+                : 'uncommitted'
+      const isDesignProposal = requestedScope === 'conversation'
+      const reviewers = effective.reviewers
+      const fallbackCoordAgent = reviewers.length > 0 ? baseAgentOf(reviewers[0]) : baseAgentOf(effective.defaultAgent)
+      const fixPlanPreview = resolveFixPlan({
+        policy: effective.reviewPolicy,
+        isGitWorkspace: true,
+        isDesignProposal,
+        dispatchMode: 'orchestrated',
+        coordinatorStrategy: 'launched-session',
+        coordinatorAgent: fallbackCoordAgent,
+        reviewers,
+        reviewMode: requestedMode
+      })
+      const retryPreview = computeRetryPreviewForWorkspace(workspace, effective, {
+        reviewMode: requestedMode,
+        reviewScope: requestedScope,
+        workspaceKey: resolvedProfile.workspaceKey
+      })
+      return {
+        reviewMode: requestedMode,
+        requestedMode: requestedScope,
+        effectiveMode,
+        isGit: true,
+        ...(workspace.branch ? { branch: workspace.branch } : {}),
+        uncommittedCount: 0,
+        summary: `Remote host (${envName}) — git scope resolved on remote host at launch`,
+        isRemoteUnprobed: true,
+        ...(targetRuntime ? { targetRuntime } : {}),
+        remoteCapabilities,
+        workspaceKey: resolvedProfile.workspaceKey,
+        targetWorkspaceId: workspace.workspaceId,
+        fixPlanPreview,
+        ...(retryPreview ? { retryPreview } : {})
+      }
+    }
     const valid = validateProjectReviewPath(workspace.path, [], { allowBotWorkspace: isBotHomeOnly })
     if (!valid.ok || workspace.hostId !== 'local') {
       throw Error('Project validation failed: ' + (valid.ok ? 'unsupported host' : valid.reason))
@@ -2782,6 +3028,29 @@ export default function activate(orca: OrcaWorkerApi): void {
     const currentGlobal = configSnap?.config ?? saved!.config
     const workspace = focusedCtx.targetWorkspace
     const isBotHomeOnly = focusedCtx.isBotHomeOnly
+    if (isPairedRemoteHostId(workspace.hostId)) {
+      const wsCtx = buildProfileCtxFromFocusedWorkspace(workspace)
+      const resolvedProfile = resolveEffectiveConfigForWorkspace(currentGlobal, wsCtx ?? undefined)
+      const effective = resolvedProfile.config
+      const requestedScope: ReviewScopeMode = isReviewScopeMode(input?.scope)
+        ? input!.scope
+        : (effective.reviewPolicy.reviewScope ?? DEFAULT_REVIEW_SCOPE)
+      const requestedMode: ReviewMode = isReviewMode(input?.mode)
+        ? input!.mode
+        : normalizeReviewMode(effective.reviewMode)
+      const reviewers = effective.reviewers
+      const fallbackCoordAgent = reviewers.length > 0 ? baseAgentOf(reviewers[0]) : baseAgentOf(effective.defaultAgent)
+      return resolveFixPlan({
+        policy: effective.reviewPolicy,
+        isGitWorkspace: true,
+        isDesignProposal: requestedScope === 'conversation',
+        dispatchMode: 'orchestrated',
+        coordinatorStrategy: 'launched-session',
+        coordinatorAgent: fallbackCoordAgent,
+        reviewers,
+        reviewMode: requestedMode
+      })
+    }
     const valid = validateProjectReviewPath(workspace.path, [], { allowBotWorkspace: isBotHomeOnly })
     if (!valid.ok || workspace.hostId !== 'local') {
       throw Error('Project validation failed: ' + (valid.ok ? 'unsupported host' : valid.reason))
@@ -2828,6 +3097,9 @@ export default function activate(orca: OrcaWorkerApi): void {
     if (isBotHomeOnly) {
       return { workspacePath: workspace.path, candidates: [], hasFocusedConversation: true }
     }
+    if (isPairedRemoteHostId(workspace.hostId)) {
+      return { workspacePath: workspace.path, candidates: [], hasFocusedConversation: false }
+    }
     const valid = validateProjectReviewPath(workspace.path, [], { allowBotWorkspace: false })
     if (!valid.ok || workspace.hostId !== 'local') {
       return { workspacePath: workspace.path, candidates: [], hasFocusedConversation: false }
@@ -2850,6 +3122,24 @@ export default function activate(orca: OrcaWorkerApi): void {
     const workspace = focusedCtx.targetWorkspace
     if (focusedCtx.isBotHomeOnly) {
       return { ok: false as const, errorCode: 'sensitive-path' as const, error: 'Design documents are disabled in Bot Home read-only mode.' }
+    }
+    if (isPairedRemoteHostId(workspace.hostId)) {
+      const lex = validateRemoteRelativePath(rawPath)
+      if (!lex.ok) return lex
+      const name = lex.relPath.split('/').pop() || lex.relPath
+      return {
+        ok: true as const,
+        doc: {
+          inputPath: rawPath.trim(),
+          resolvedPath: lex.relPath,
+          relPath: lex.relPath,
+          name,
+          isExternal: false,
+          bytes: 0,
+          lineCount: 0,
+          mtimeMs: Date.now()
+        }
+      }
     }
     const valid = validateProjectReviewPath(workspace.path, [], { allowBotWorkspace: false })
     if (!valid.ok || workspace.hostId !== 'local') {

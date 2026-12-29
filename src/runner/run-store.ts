@@ -26,6 +26,7 @@ import type {
 import { readCoordinatorState, resolveCoordinatorFixSummaryPath } from './coordinator-state'
 import { isRunActive, resolveEffectiveFixPlan, resolveEffectiveMaxRounds, resolveReReviewersForFixPlan, summarize } from './gate'
 import { readFindingsLedger } from './ledger'
+import { isPairedRemoteHostId, normalizeRemoteWorkspacePath, sameRemoteWorkspacePath } from './remote-host'
 import {
   assertReportDirInsideRoot,
   digest,
@@ -468,6 +469,9 @@ function readExternalDeclaredParent(dir: string, expectedRunId: string, realWork
   }
 
   if (parsedWorkspacePath) {
+    if (isPairedRemoteHostId(realWorkspace)) {
+      return null
+    }
     try {
       if (!isSameRealPath(fs.realpathSync(parsedWorkspacePath), realWorkspace)) return null
     } catch {
@@ -592,10 +596,14 @@ export function synthesizeExternalRun(
 
   if (requireWorkspaceMatch) {
     if (!parsedWorkspacePath) return null
-    try {
-      if (!isSameRealPath(fs.realpathSync(parsedWorkspacePath), realWorkspace)) return null
-    } catch {
-      return null
+    if (isPairedRemoteHostId(w.hostId)) {
+      if (!sameRemoteWorkspacePath(parsedWorkspacePath, w.path, w.hostPlatform)) return null
+    } else {
+      try {
+        if (!isSameRealPath(fs.realpathSync(parsedWorkspacePath), realWorkspace)) return null
+      } catch {
+        return null
+      }
     }
   }
 
@@ -1147,7 +1155,17 @@ function scanLatestBucketRun(
     throw err
   }
   let realWorkspace: string
-  try { realWorkspace = fs.realpathSync(w.path) } catch { return null }
+  const isPairedRemote = isPairedRemoteHostId(w.hostId)
+  if (isPairedRemote) {
+    const norm = normalizeRemoteWorkspacePath(
+      w.path,
+      w.hostPlatform ?? (w.targetRuntime?.kind === 'paired-remote' ? w.targetRuntime.hostPlatform : 'unknown')
+    )
+    if (!norm.ok) return null
+    realWorkspace = norm.normalized
+  } else {
+    try { realWorkspace = fs.realpathSync(w.path) } catch { return null }
+  }
   const buckets = listCandidateBucketDirs(root, w)
   const maxScan = resolveMaxBucketScanDirs()
   let best: { run: Run; sortTs: number; hasMeta: boolean } | null = null
@@ -1168,9 +1186,13 @@ function scanLatestBucketRun(
       let run: Run | null = null
       if (cand.hasMeta) {
         try {
-          const meta = readJson(path.join(cand.dir, 'run-meta.json')) as { clientRequestId?: unknown; workspacePath?: unknown }
+          const meta = readJson(path.join(cand.dir, 'run-meta.json')) as { clientRequestId?: unknown; workspacePath?: unknown; hostId?: unknown }
           if (bucket.unhashed && typeof meta?.workspacePath === 'string') {
-            try { if (!isSameRealPath(fs.realpathSync(meta.workspacePath), realWorkspace)) continue } catch { continue }
+            if (isPairedRemote) {
+              if (meta.hostId !== w.hostId || !sameRemoteWorkspacePath(meta.workspacePath, realWorkspace, w.hostPlatform)) continue
+            } else {
+              try { if (!isSameRealPath(fs.realpathSync(meta.workspacePath), realWorkspace)) continue } catch { continue }
+            }
           }
           if (typeof meta?.clientRequestId === 'string') run = getRunStatus(meta.clientRequestId)
         } catch {

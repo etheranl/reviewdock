@@ -4,6 +4,12 @@ import * as fs from 'node:fs'
 import * as os from 'node:os'
 import * as path from 'node:path'
 import { renameSyncWithRetry, tryAcquireExclusiveLock } from './lock'
+import {
+  buildPairedRemoteWorkspaceKey,
+  isHostNamespacedWorkspaceKey,
+  isPairedRemoteHostId,
+  normalizeRemoteWorkspacePath
+} from './runner/remote-host'
 import type {
   AgentId,
   AgentModelChoice,
@@ -14,6 +20,7 @@ import type {
   CrConfig,
   CrExtraSlot,
   CrReviewPolicy,
+  CrTargetHostPlatform,
   CrWorkspaceProfile,
   CrWorkspaceProfileSource,
   DevinEffortOption,
@@ -1398,6 +1405,8 @@ export type WorkspaceProfileContext = {
   path?: string
   repoKey?: string
   displayName?: string
+  hostId?: string | null
+  hostPlatform?: CrTargetHostPlatform
   /** When true (e.g. Orca Bot Home), never run git common-dir discovery or inherit/donate repo-level sibling profiles. */
   skipRepoInheritance?: boolean
 }
@@ -1505,6 +1514,40 @@ export function resolveWorkspaceProfileIdentifiers(wsCtx?: WorkspaceProfileConte
   if (!wsCtx) return { workspaceKey: null, repoKey: null }
   const rawPath = typeof wsCtx.path === 'string' && wsCtx.path.trim() ? wsCtx.path.trim() : ''
   const rawWsId = typeof wsCtx.workspaceId === 'string' && wsCtx.workspaceId.trim() ? wsCtx.workspaceId.trim() : ''
+  const displayName =
+    typeof wsCtx.displayName === 'string' && wsCtx.displayName.trim()
+      ? wsCtx.displayName.trim().slice(0, 200)
+      : undefined
+
+  // Paired remote workspaces: NEVER run local fs.realpathSync or local git rev-parse.
+  // Namespace both workspaceKey and repoKey by hostId to prevent collisions with local paths.
+  if (isPairedRemoteHostId(wsCtx.hostId)) {
+    const hostId = wsCtx.hostId
+    const norm = rawPath ? normalizeRemoteWorkspacePath(rawPath, wsCtx.hostPlatform ?? 'unknown') : null
+    const workspaceKey = rawPath
+      ? (buildPairedRemoteWorkspaceKey(hostId, rawPath, wsCtx.hostPlatform ?? 'unknown') ?? `${hostId}::${rawPath}`)
+      : rawWsId
+        ? `${hostId}::${rawWsId}`
+        : null
+    let repoKey: string | null = null
+    if (!wsCtx.skipRepoInheritance) {
+      const explicitRepo = typeof wsCtx.repoKey === 'string' && wsCtx.repoKey.trim() ? wsCtx.repoKey.trim() : ''
+      const extracted = extractRepoKeyFromWorkspaceId(rawWsId)
+      if (explicitRepo) {
+        repoKey = explicitRepo.startsWith(`${hostId}::`) ? explicitRepo : `${hostId}::${explicitRepo}`
+      } else if (extracted) {
+        repoKey = `${hostId}::${extracted}`
+      } else if (norm?.ok) {
+        repoKey = `${hostId}::path:${norm.canonicalKey}`
+      }
+    }
+    return {
+      workspaceKey,
+      repoKey,
+      ...(displayName ? { displayName } : {})
+    }
+  }
+
   const workspaceKey = rawPath
     ? canonicalizeWorkspacePath(rawPath)
     : rawWsId
@@ -1522,11 +1565,6 @@ export function resolveWorkspaceProfileIdentifiers(wsCtx?: WorkspaceProfileConte
       repoKey = extractRepoKeyFromWorkspaceId(rawWsId) ?? null
     }
   }
-
-  const displayName =
-    typeof wsCtx.displayName === 'string' && wsCtx.displayName.trim()
-      ? wsCtx.displayName.trim().slice(0, 200)
-      : undefined
 
   return {
     workspaceKey,
@@ -1794,7 +1832,7 @@ export function pruneWorkspaceProfiles(
   for (const entry of entries) {
     const [key] = entry
     if (protectedKey && key === protectedKey) continue
-    if (isAbsoluteLocalPath(key)) {
+    if (!isHostNamespacedWorkspaceKey(key) && isAbsoluteLocalPath(key)) {
       let exists = false
       try { exists = Boolean(pathExists(key)) } catch { exists = false }
       if (!exists) {

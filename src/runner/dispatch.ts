@@ -147,6 +147,13 @@ import {
   writeFindingsLedger
 } from './ledger'
 import { clearRoundIndexCache, freezePriorRoundSnapshot } from './round-history'
+import {
+  createPairedRemoteTargetRuntime,
+  extractEnvironmentIdFromHostId,
+  isPairedRemoteHostId,
+  normalizeRemoteWorkspacePath,
+  sameRemoteWorkspacePath
+} from './remote-host'
 import { planRetryCarryForward } from './retry-plan'
 import { writeRunSummaryArtifacts } from './summary'
 import { writePrepareTriageScript } from './triage-script'
@@ -191,12 +198,75 @@ export function selectWorkspace(
 
 export async function verifyWorkspace(
   w: FocusedWorkspaceInfo,
-  options?: { allowBotWorkspace?: boolean }
+  options?: { allowBotWorkspace?: boolean; exec?: Execute }
 ): Promise<FocusedWorkspaceInfo> {
   const allowBotWorkspace = Boolean(options?.allowBotWorkspace)
   const cli = resolveOrcaCliBin()
+
+  if (isPairedRemoteHostId(w.hostId)) {
+    const environmentId = w.environmentId || extractEnvironmentIdFromHostId(w.hostId)
+    if (!environmentId) throw Error('Paired remote workspace is missing a valid environment identifier')
+    const hostPlatform =
+      w.hostPlatform ??
+      (w.targetRuntime?.kind === 'paired-remote' ? w.targetRuntime.hostPlatform : 'unknown')
+    const invokeQuery = async (args: string[]) => {
+      const out = options?.exec
+        ? await options.exec(cli, ['worktree', ...args, '--environment', environmentId, '--json'], process.cwd())
+        : await execCli(cli, ['worktree', ...args, '--environment', environmentId, '--json'], {
+            timeout: 8000,
+            maxBuffer: 16 * 1024 * 1024
+          })
+      const reply = JSON.parse(out.stdout) as { ok?: boolean; result?: Record<string, unknown>; error?: { message?: string } }
+      if (reply.ok !== true || !reply.result) {
+        throw Error(reply.error?.message || `Paired host "${w.environmentName || environmentId}" could not verify the target workspace`)
+      }
+      return reply.result
+    }
+    const show = (await invokeQuery(['show', '--worktree', toWorktreeSelector(w.workspaceId)])) as {
+      worktree?: { id?: string; path?: string; branch?: string; displayName?: string; repoId?: string; git?: { path?: string; branch?: string } }
+    }
+    const actual = show.worktree
+    const actualPath = actual?.path || actual?.git?.path
+    if (!actual?.id || !actualPath) {
+      throw Error(`Paired host "${w.environmentName || environmentId}" returned incomplete workspace metadata`)
+    }
+    const norm = normalizeRemoteWorkspacePath(actualPath, hostPlatform)
+    if (!norm.ok) {
+      throw Error(norm.reason)
+    }
+    if (w.path && !sameRemoteWorkspacePath(norm.normalized, w.path, norm.hostPlatform)) {
+      throw Error('Remote workspace directory changed during verification')
+    }
+    const targetRuntime =
+      w.targetRuntime?.kind === 'paired-remote'
+        ? { ...w.targetRuntime, hostPlatform: norm.hostPlatform }
+        : createPairedRemoteTargetRuntime({
+            environmentId,
+            environmentName: w.environmentName || environmentId,
+            hostPlatform: norm.hostPlatform,
+            ...(typeof w.remoteReviewDockInstalled === 'boolean'
+              ? { remoteReviewDockInstalled: w.remoteReviewDockInstalled }
+              : {})
+          })
+    return {
+      ...w,
+      workspaceId: actual.id,
+      path: norm.normalized,
+      hostId: targetRuntime.hostId,
+      environmentId,
+      environmentName: targetRuntime.environmentName,
+      hostPlatform: norm.hostPlatform,
+      targetRuntime,
+      ...(actual.branch || actual.git?.branch
+        ? { branch: String(actual.branch || actual.git?.branch).replace(/^refs\/heads\//, '') }
+        : {})
+    }
+  }
+
   const query = async (args: string[]) => {
-    const out = await execCli(cli, ['worktree', ...args, '--environment', 'local', '--json'], { timeout: 8000, maxBuffer: 16 * 1024 * 1024 })
+    const out = options?.exec
+      ? await options.exec(cli, ['worktree', ...args, '--environment', 'local', '--json'], process.cwd())
+      : await execCli(cli, ['worktree', ...args, '--environment', 'local', '--json'], { timeout: 8000, maxBuffer: 16 * 1024 * 1024 })
     const reply = JSON.parse(out.stdout)
     if (reply.ok !== true) throw Error('Orca could not verify the target workspace')
     return reply.result

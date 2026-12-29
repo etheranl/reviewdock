@@ -17,6 +17,7 @@ import type {
   StopCoordinatorDelivery,
   SupportedUiLocale
 } from '../protocol'
+import { isPairedRemoteHostId, normalizeRemoteWorkspacePath } from './remote-host'
 import type {
   Execute,
   ExternalRunSidecarState,
@@ -525,6 +526,14 @@ export function rootDir(create: boolean): string {
 }
 
 export function workspaceKey(w: FocusedWorkspaceInfo): string {
+  if (isPairedRemoteHostId(w.hostId)) {
+    const norm = normalizeRemoteWorkspacePath(
+      w.path,
+      w.hostPlatform ?? (w.targetRuntime?.kind === 'paired-remote' ? w.targetRuntime.hostPlatform : 'unknown')
+    )
+    const canonicalPath = norm.ok ? norm.canonicalKey : w.path.trim()
+    return digest(JSON.stringify([w.hostId, w.kind, w.workspaceId, canonicalPath]))
+  }
   return digest(JSON.stringify([w.hostId, w.kind, w.workspaceId, fs.realpathSync(w.path)]))
 }
 

@@ -217,6 +217,40 @@ export type CrFixPlan = {
   hasIndependentReReview: boolean
 }
 
+export type CrTargetHostPlatform = 'win32' | 'darwin' | 'linux' | 'unknown'
+
+export type CrTargetRuntime =
+  | {
+      kind: 'local'
+      hostId: 'local'
+      hostPlatform: CrTargetHostPlatform
+    }
+  | {
+      kind: 'paired-remote'
+      hostId: string
+      environmentId: string
+      environmentName: string
+      hostPlatform: CrTargetHostPlatform
+      remoteReviewDockInstalled?: boolean
+    }
+
+export type CrRemoteCapabilities = {
+  scopePreview: boolean
+  designDocScan: boolean
+  patchUndo: boolean
+  remoteHooksAvailable: boolean
+}
+
+export type CrExecutionMode = 'local' | 'paired-remote-federated'
+
+export type CrRemoteHostError = {
+  code: 'offline' | 'not-found' | 'unsupported'
+  hostId: string
+  environmentId: string
+  environmentName?: string
+  message: string
+}
+
 export type CrScopePreview = {
   scopeToken?: string
   reviewMode?: ReviewMode
@@ -236,6 +270,10 @@ export type CrScopePreview = {
   targetWorkspaceId?: string
   /** When resolved from a Bot workspace, the Bot's own workspaceId */
   botWorkspaceId?: string
+  /** Present when previewing a paired remote workspace where git scope is resolved remotely at launch */
+  isRemoteUnprobed?: boolean
+  targetRuntime?: CrTargetRuntime
+  remoteCapabilities?: CrRemoteCapabilities
   fixPlanPreview?: CrFixPlan
   retryPreview?: CrRetryPreview
 }
@@ -299,6 +337,12 @@ export type CrFocusedWorkspaceMeta = {
   isBotWorkspace: boolean
   workspaceId?: string
   name?: string
+  path?: string
+  branch?: string
+  hostId?: string
+  targetRuntime?: CrTargetRuntime
+  remoteCapabilities?: CrRemoteCapabilities
+  remoteError?: CrRemoteHostError
 }
 
 export type CrConfig = {
@@ -1317,6 +1361,13 @@ export type CrReviewLaunchResult = {
   coordinatorWorkspacePath?: string
   isBotHomeOnly?: boolean
   hostId: string
+  targetRuntime?: CrTargetRuntime
+  executionMode?: CrExecutionMode
+  remoteReportDir?: string
+  remoteWorkspaceSelector?: string
+  coordinatorDispatchId?: string
+  remoteCapabilities?: CrRemoteCapabilities
+  remoteWarnings?: string[]
   kind: 'folder' | 'worktree'
   branch: string
   reportDir: string
@@ -1482,6 +1533,10 @@ export type CrCatalog = {
   devinSource: CatalogSourceKind
   /** Optional per-agent model ID currently configured in the upstream CLI/Orca cache */
   configuredModels?: Partial<Record<StandardAgentId, string>>
+  /** Optional availability map for agents installed on the active target host (populated for paired remote hosts) */
+  installedAgents?: Partial<Record<AgentId, boolean>>
+  /** Optional hostId this catalog snapshot was discovered for (omitted for default local host) */
+  targetHostId?: string
   updatedAt: number
 }
 
@@ -1517,6 +1572,10 @@ export type CrStateSnapshot = {
   launchCapabilities: Record<AgentId, LaunchCapability>
   workspaceProfile?: CrWorkspaceProfileMeta
   focusedWorkspace?: CrFocusedWorkspaceMeta
+  targetRuntime?: CrTargetRuntime
+  remoteCapabilities?: CrRemoteCapabilities
+  remoteError?: CrRemoteHostError
+  installedAgents?: Partial<Record<AgentId, boolean>>
   isBotWorkspace?: boolean
   botWorkspace?: CrBotWorkspaceMeta
   retryPreview?: CrRetryPreview

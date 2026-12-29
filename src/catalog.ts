@@ -1,21 +1,32 @@
+import { execFile } from 'node:child_process'
 import * as fs from 'node:fs'
 import * as os from 'node:os'
 import * as path from 'node:path'
+import { promisify } from 'node:util'
 import * as zlib from 'node:zlib'
-import { execCliSync, resolveAgentCliBin } from './cli-probe'
-import { rankDevinFamiliesForVendor, rankStandardModels } from './config'
+import { buildWindowsCmdCommandLine, execCliSync, resolveAgentCliBin } from './cli-probe'
+import { DEFAULT_AGENT_ORDER, isAgentId, rankDevinFamiliesForVendor, rankStandardModels } from './config'
 import { querySqliteScalarSync } from './sqlite-ro'
+import {
+  extractEnvironmentIdFromHostId,
+  isPairedRemoteHostId,
+  normalizeTargetHostPlatform
+} from './runner/remote-host'
 import type {
+  AgentId,
   CatalogModel,
   CatalogSourceKind,
   CatalogSpeedOption,
   CrCatalog,
+  CrTargetHostPlatform,
   DevinEffortOption,
   DevinModelGroup,
   DevinVendorGroup,
   StandardAgentId,
   SupportedUiLocale
 } from './protocol'
+
+const execFileAsync = promisify(execFile)
 
 export const SUPPORTED_UI_LOCALES: readonly SupportedUiLocale[] = [
   'en',
@@ -2077,3 +2088,636 @@ export function discoverCatalog(
     updatedAt: Date.now()
   }
 }
+
+export type ActiveWorkspaceExecutionHostInfo = {
+  executionHostId: string
+  workspaceKey?: string
+  worktreeId?: string
+}
+
+/**
+ * Read-only lookup of `activeWorkspaceExecutionHostId` and `activeWorkspaceKey`
+ * from Orca's local `profile-state.db` (`domain = 'workspaceSession'`).
+ * Supports both Orca 1.4.301+ sharded `profile_state_document_parts` and legacy `profile_state_documents`.
+ */
+export function readActiveWorkspaceExecutionHost(
+  cacheHome?: string,
+  budgetMs = 350
+): ActiveWorkspaceExecutionHostInfo | null {
+  const explicitCacheHome = typeof cacheHome === 'string' && cacheHome.trim() ? cacheHome.trim() : undefined
+  if (!explicitCacheHome && process.env.CR_MODEL_SWITCHER_SKIP_DISCOVERY === '1') {
+    return null
+  }
+  const resolvedCacheHome = explicitCacheHome ?? defaultCacheHome()
+  const deadline = Date.now() + budgetMs
+  const candidateDbs = collectOrcaProfileStateDbs(resolvedCacheHome)
+
+  for (const dbPath of candidateDbs) {
+    if (Date.now() >= deadline) break
+    const schemaProbeSql =
+      "SELECT json_object(" +
+      "'hasParts', EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'profile_state_document_parts'), " +
+      "'hasPartsMeta', EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'profile_state_document_parts_meta'), " +
+      "'hasDocs', EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'profile_state_documents'), " +
+      "'partsMetaHasRev', EXISTS(SELECT 1 FROM pragma_table_info('profile_state_document_parts_meta') WHERE name = 'revision'), " +
+      "'docsHasRev', EXISTS(SELECT 1 FROM pragma_table_info('profile_state_documents') WHERE name = 'revision')" +
+      ");"
+    const probe = querySqliteJsonWithMode(dbPath, schemaProbeSql, deadline, false)
+    if (!probe.raw || !probe.raw.trim()) continue
+    let schema: ProfileStateSchemaProbe
+    try {
+      schema = JSON.parse(probe.raw.trim()) as ProfileStateSchemaProbe
+    } catch {
+      continue
+    }
+
+    const extractFromDoc = (doc: Record<string, unknown>): ActiveWorkspaceExecutionHostInfo | null => {
+      const rawHost = typeof doc.activeWorkspaceExecutionHostId === 'string' ? doc.activeWorkspaceExecutionHostId.trim() : ''
+      if (!rawHost) return null
+      const workspaceKey = typeof doc.activeWorkspaceKey === 'string' && doc.activeWorkspaceKey.trim()
+        ? doc.activeWorkspaceKey.trim()
+        : undefined
+      const worktreeId = typeof doc.activeWorktreeId === 'string' && doc.activeWorktreeId.trim()
+        ? doc.activeWorktreeId.trim()
+        : undefined
+      return {
+        executionHostId: rawHost,
+        ...(workspaceKey ? { workspaceKey } : {}),
+        ...(worktreeId ? { worktreeId } : {})
+      }
+    }
+
+    if (schema.hasParts === 1 && Date.now() < deadline) {
+      const partsRevExpr = schema.hasPartsMeta === 1 && schema.partsMetaHasRev === 1
+        ? "(SELECT revision FROM profile_state_document_parts_meta WHERE domain = 'workspaceSession' LIMIT 1)"
+        : 'NULL'
+      const docsRevExpr = schema.hasDocs === 1 && schema.docsHasRev === 1
+        ? "(SELECT revision FROM profile_state_documents WHERE domain = 'workspaceSession' LIMIT 1)"
+        : 'NULL'
+      const shardedSql =
+        "SELECT json_object(" +
+        `'partsRev', ${partsRevExpr}, ` +
+        `'docsRev', ${docsRevExpr}, ` +
+        "'partsCount', (SELECT count(*) FROM profile_state_document_parts WHERE domain = 'workspaceSession'), " +
+        "'parts', COALESCE(json((SELECT json_group_array(json_array(part_key, payload)) FROM profile_state_document_parts " +
+        "WHERE domain = 'workspaceSession' AND json_valid(part_key) AND json_extract(part_key, '$[0]') IN (" +
+        "'activeWorkspaceExecutionHostId', 'activeWorkspaceKey', 'activeWorktreeId'" +
+        "))), json('[]'))" +
+        ");"
+      const shardedRes = querySqliteJsonWithMode(dbPath, shardedSql, deadline, probe.usedImmutable)
+      if (shardedRes.raw && shardedRes.raw.trim()) {
+        try {
+          const parsed = JSON.parse(shardedRes.raw.trim()) as {
+            partsRev?: unknown
+            docsRev?: unknown
+            partsCount?: unknown
+            parts?: unknown
+          }
+          const partsCount = typeof parsed.partsCount === 'number' ? parsed.partsCount : 0
+          const partsRev = typeof parsed.partsRev === 'number' ? parsed.partsRev : null
+          const docsRev = typeof parsed.docsRev === 'number' ? parsed.docsRev : null
+          const legacyStrictlyNewer = partsRev !== null && docsRev !== null && docsRev > partsRev
+          if (partsCount > 0 && !legacyStrictlyNewer && Array.isArray(parsed.parts)) {
+            const doc: Record<string, unknown> = {}
+            for (const row of parsed.parts) {
+              if (!Array.isArray(row) || row.length < 2 || typeof row[0] !== 'string') continue
+              try {
+                const kp = JSON.parse(row[0]) as unknown
+                if (Array.isArray(kp) && kp.length === 1 && typeof kp[0] === 'string') {
+                  doc[kp[0]] = decodeMaybeCompressedJson(row[1])
+                }
+              } catch { continue }
+            }
+            const info = extractFromDoc(doc)
+            if (info) return info
+          }
+        } catch {
+          // Fall through to legacy table.
+        }
+      }
+    }
+
+    if (schema.hasDocs === 1 && Date.now() < deadline) {
+      const legacySql =
+        "SELECT CASE WHEN json_valid(payload) THEN json_object(" +
+        "'activeWorkspaceExecutionHostId', json_extract(payload, '$.activeWorkspaceExecutionHostId'), " +
+        "'activeWorkspaceKey', json_extract(payload, '$.activeWorkspaceKey'), " +
+        "'activeWorktreeId', json_extract(payload, '$.activeWorktreeId')" +
+        ") WHEN substr(payload, 1, 3) = 'z1:' THEN payload ELSE NULL END " +
+        "FROM profile_state_documents WHERE domain = 'workspaceSession' LIMIT 1;"
+      const legacyRes = querySqliteJsonWithMode(dbPath, legacySql, deadline, probe.usedImmutable)
+      if (legacyRes.raw && legacyRes.raw.trim()) {
+        const decoded = decodeMaybeCompressedJson(legacyRes.raw.trim())
+        if (isPlainRecord(decoded)) {
+          const info = extractFromDoc(decoded)
+          if (info) return info
+        }
+      }
+    }
+  }
+  return null
+}
+
+export type RemoteCliRunner = (
+  bin: string,
+  args: string[],
+  options?: { timeout?: number; maxBuffer?: number }
+) => Promise<{ stdout: string; stderr: string }>
+
+async function defaultRemoteCliRunner(
+  bin: string,
+  args: string[],
+  options: { timeout?: number; maxBuffer?: number } = {}
+): Promise<{ stdout: string; stderr: string }> {
+  const timeout = options.timeout ?? 6000
+  const maxBuffer = options.maxBuffer ?? 8 * 1024 * 1024
+  if (process.platform === 'win32' && /\.(?:cmd|bat)$/i.test(bin)) {
+    const comspec = process.env.ComSpec?.trim() || 'cmd.exe'
+    const cmdLine = buildWindowsCmdCommandLine(bin, args)
+    return execFileAsync(comspec, ['/d', '/s', '/c', cmdLine], {
+      cwd: os.tmpdir(),
+      timeout,
+      maxBuffer,
+      windowsHide: true,
+      windowsVerbatimArguments: true
+    })
+  }
+  return execFileAsync(bin, args, {
+    cwd: os.tmpdir(),
+    timeout,
+    maxBuffer,
+    windowsHide: true
+  })
+}
+
+export type PairedEnvironmentDescriptor = {
+  id: string
+  name: string
+  hostPlatform: CrTargetHostPlatform
+  runtimeId?: string
+}
+
+export type RemoteWorktreeDescriptor = {
+  id: string
+  kind: 'worktree' | 'folder'
+  path: string
+  displayName: string
+  project: string
+  projectId?: string
+  branch: string
+}
+
+export type RemoteDiscoveryOptions = {
+  execCli?: RemoteCliRunner
+  bypassCache?: boolean
+  timeoutMs?: number
+}
+
+const PAIRED_ENV_CACHE_TTL_MS = 15_000
+const REMOTE_CATALOG_CACHE_TTL_MS = 45_000
+const REMOTE_PLUGIN_CACHE_TTL_MS = 60_000
+
+let pairedEnvsCache: { expiresAt: number; value: PairedEnvironmentDescriptor[] } | null = null
+const remoteCatalogCache = new Map<string, { expiresAt: number; value: CrCatalog }>()
+const remoteReviewDockPluginCache = new Map<string, { expiresAt: number; value: boolean }>()
+
+export function clearRemoteDiscoveryCaches(): void {
+  pairedEnvsCache = null
+  remoteCatalogCache.clear()
+  remoteReviewDockPluginCache.clear()
+}
+
+export async function listPairedEnvironments(
+  orcaBin: string,
+  options: RemoteDiscoveryOptions = {}
+): Promise<PairedEnvironmentDescriptor[]> {
+  const useCache = !options.execCli && !options.bypassCache
+  const now = Date.now()
+  if (useCache && pairedEnvsCache && now < pairedEnvsCache.expiresAt) {
+    return pairedEnvsCache.value.map(e => ({ ...e }))
+  }
+  const runner = options.execCli ?? defaultRemoteCliRunner
+  const timeout = options.timeoutMs ?? 4000
+  const out: PairedEnvironmentDescriptor[] = []
+  const seen = new Set<string>()
+
+  const pushEnv = (idRaw: unknown, nameRaw: unknown, platformRaw: unknown, runtimeIdRaw?: unknown) => {
+    const id = typeof idRaw === 'string' ? idRaw.trim() : ''
+    if (!id || seen.has(id)) return
+    seen.add(id)
+    const name = typeof nameRaw === 'string' && nameRaw.trim() ? nameRaw.trim() : id
+    const runtimeId = typeof runtimeIdRaw === 'string' && runtimeIdRaw.trim() ? runtimeIdRaw.trim() : undefined
+    out.push({
+      id,
+      name,
+      hostPlatform: normalizeTargetHostPlatform(platformRaw),
+      ...(runtimeId ? { runtimeId } : {})
+    })
+  }
+
+  try {
+    const { stdout } = await runner(orcaBin, ['environment', 'list', '--json'], { timeout, maxBuffer: 4 * 1024 * 1024 })
+    const parsed = JSON.parse(stdout) as {
+      ok?: boolean
+      result?: {
+        environments?: Array<{
+          id?: unknown
+          name?: unknown
+          hostPlatform?: unknown
+          platform?: unknown
+          runtimeId?: unknown
+        }>
+      }
+    }
+    if (parsed?.ok === true && Array.isArray(parsed.result?.environments)) {
+      for (const env of parsed.result.environments) {
+        if (!env || typeof env !== 'object') continue
+        pushEnv(env.id, env.name, env.hostPlatform ?? env.platform, env.runtimeId)
+      }
+    }
+  } catch {
+    // Fall back to `orca host list --include-wsl --json` below.
+  }
+
+  if (out.length === 0) {
+    try {
+      const { stdout } = await runner(orcaBin, ['host', 'list', '--include-wsl', '--json'], { timeout, maxBuffer: 4 * 1024 * 1024 })
+      const parsed = JSON.parse(stdout) as {
+        ok?: boolean
+        result?: {
+          hosts?: Array<{
+            kind?: unknown
+            id?: unknown
+            name?: unknown
+            platform?: unknown
+            hostPlatform?: unknown
+          }>
+        }
+      }
+      if (parsed?.ok === true && Array.isArray(parsed.result?.hosts)) {
+        for (const h of parsed.result.hosts) {
+          if (!h || typeof h !== 'object' || h.kind !== 'environment') continue
+          pushEnv(h.id, h.name, h.platform ?? h.hostPlatform)
+        }
+      }
+    } catch {
+      // Return empty list gracefully.
+    }
+  }
+
+  if (useCache) {
+    pairedEnvsCache = { expiresAt: Date.now() + PAIRED_ENV_CACHE_TTL_MS, value: out }
+  }
+  return out.map(e => ({ ...e }))
+}
+
+export async function checkRemoteReviewDockInstalled(
+  orcaBin: string,
+  environmentId: string,
+  options: RemoteDiscoveryOptions = {}
+): Promise<boolean> {
+  const cleanEnv = environmentId.trim()
+  if (!cleanEnv) return false
+  const useCache = !options.execCli && !options.bypassCache
+  const now = Date.now()
+  if (useCache) {
+    const cached = remoteReviewDockPluginCache.get(cleanEnv)
+    if (cached && now < cached.expiresAt) return cached.value
+  }
+  const runner = options.execCli ?? defaultRemoteCliRunner
+  let installed = false
+  try {
+    const { stdout } = await runner(
+      orcaBin,
+      ['plugin', 'list', '--environment', cleanEnv, '--json'],
+      { timeout: options.timeoutMs ?? 5000, maxBuffer: 4 * 1024 * 1024 }
+    )
+    const parsed = JSON.parse(stdout) as {
+      ok?: boolean
+      result?: {
+        plugins?: Array<{
+          pluginKey?: unknown
+          id?: unknown
+          status?: unknown
+        }>
+      }
+    }
+    if (parsed?.ok === true && Array.isArray(parsed.result?.plugins)) {
+      installed = parsed.result.plugins.some(p => {
+        if (!p || typeof p !== 'object') return false
+        const key = typeof p.pluginKey === 'string' ? p.pluginKey.trim().toLowerCase() : ''
+        const id = typeof p.id === 'string' ? p.id.trim().toLowerCase() : ''
+        const status = typeof p.status === 'string' ? p.status.trim().toLowerCase() : ''
+        const isReviewDock =
+          key === 'etheranl.reviewdock' ||
+          key === 'local.reviewdock' ||
+          key.endsWith('.reviewdock') ||
+          id === 'reviewdock'
+        return isReviewDock && (status === 'running' || status === 'idle' || status === 'enabled')
+      })
+    }
+  } catch {
+    installed = false
+  }
+  if (useCache) {
+    remoteReviewDockPluginCache.set(cleanEnv, { expiresAt: Date.now() + REMOTE_PLUGIN_CACHE_TTL_MS, value: installed })
+  }
+  return installed
+}
+
+export async function resolveRemoteWorktreeById(
+  orcaBin: string,
+  environmentId: string,
+  workspaceId: string,
+  options: RemoteDiscoveryOptions = {}
+): Promise<{ ok: true; worktree: RemoteWorktreeDescriptor } | { ok: false; code: 'offline' | 'not-found'; error: string }> {
+  const cleanEnv = environmentId.trim()
+  const cleanWsId = workspaceId.trim()
+  if (!cleanEnv || !cleanWsId) {
+    return { ok: false, code: 'not-found', error: 'Missing paired environment or workspace identifier' }
+  }
+  const runner = options.execCli ?? defaultRemoteCliRunner
+  const timeout = options.timeoutMs ?? 6000
+  const selector = /^(?:id:|identity:|folder:|path:|name:|branch:)/.test(cleanWsId) ? cleanWsId : `id:${cleanWsId}`
+  const stripBranchPrefix = (b: unknown): string =>
+    typeof b === 'string' ? b.replace(/^refs\/heads\//, '').trim() : ''
+
+  const toDescriptor = (raw: Record<string, unknown>, repoNames?: Map<string, string>): RemoteWorktreeDescriptor | null => {
+    const id = typeof raw.id === 'string' && raw.id.trim() ? raw.id.trim() : ''
+    const wsPath = typeof raw.path === 'string' && raw.path.trim()
+      ? raw.path.trim()
+      : (typeof (raw.git as { path?: unknown } | undefined)?.path === 'string'
+          ? String((raw.git as { path: string }).path).trim()
+          : '')
+    if (!id || !wsPath) return null
+    const repoId = typeof raw.repoId === 'string' && raw.repoId.trim() ? raw.repoId.trim() : undefined
+    const kindRaw = typeof raw.kind === 'string' ? raw.kind.trim().toLowerCase() : ''
+    const isFolder = kindRaw === 'folder' || kindRaw === 'folder-workspace' || id.startsWith('folder:')
+    const displayName =
+      (typeof raw.displayName === 'string' && raw.displayName.trim()) ||
+      (typeof raw.name === 'string' && raw.name.trim()) ||
+      wsPath.split(/[\\/]+/).filter(Boolean).pop() ||
+      wsPath
+    const project =
+      (typeof raw.project === 'string' && raw.project.trim()) ||
+      (repoId && repoNames?.get(repoId)) ||
+      wsPath.split(/[\\/]+/).filter(Boolean).pop() ||
+      displayName
+    const branch = stripBranchPrefix(raw.branch ?? (raw.git as { branch?: unknown } | undefined)?.branch)
+    return {
+      id,
+      kind: isFolder ? 'folder' : 'worktree',
+      path: wsPath,
+      displayName,
+      project,
+      ...(repoId ? { projectId: repoId } : {}),
+      branch
+    }
+  }
+
+  let sawTransportFailure = false
+  let lastErrMsg = ''
+  const isOfflineError = (text: string): boolean =>
+    /ECONNREFUSED|ENOTFOUND|ETIMEDOUT|EHOSTUNREACH|ECONNRESET|offline|unreachable|not connected|client_disconnected|runtime_unavailable|timed out|could not connect|failed to connect|socket hang up/i.test(text)
+
+  try {
+    const { stdout } = await runner(
+      orcaBin,
+      ['worktree', 'show', '--worktree', selector, '--environment', cleanEnv, '--json'],
+      { timeout, maxBuffer: 4 * 1024 * 1024 }
+    )
+    const parsed = JSON.parse(stdout) as { ok?: boolean; result?: { worktree?: Record<string, unknown> }; error?: { code?: string; message?: string } }
+    if (parsed?.ok === true && parsed.result?.worktree) {
+      const desc = toDescriptor(parsed.result.worktree)
+      if (desc) return { ok: true, worktree: desc }
+    } else if (parsed?.error) {
+      const errText = `${parsed.error.code || ''} ${parsed.error.message || ''}`
+      lastErrMsg = errText.trim()
+      if (isOfflineError(errText)) sawTransportFailure = true
+    }
+  } catch (err) {
+    const e = err as Error & { stderr?: string; stdout?: string; code?: string }
+    const errText = `${e.code || ''} ${e.stderr || ''} ${e.stdout || ''} ${e.message || ''}`
+    lastErrMsg = errText.trim()
+    if (isOfflineError(errText)) sawTransportFailure = true
+  }
+
+  if (sawTransportFailure) {
+    return { ok: false, code: 'offline', error: lastErrMsg || `Paired host "${cleanEnv}" is offline or unreachable` }
+  }
+
+  // Fallback: list remote worktrees (handles identity/bare ID mismatches cleanly)
+  try {
+    const [wtRes, repoRes] = await Promise.all([
+      runner(orcaBin, ['worktree', 'list', '--environment', cleanEnv, '--json'], { timeout, maxBuffer: 8 * 1024 * 1024 }),
+      runner(orcaBin, ['repo', 'list', '--environment', cleanEnv, '--json'], { timeout, maxBuffer: 4 * 1024 * 1024 }).catch(() => null)
+    ])
+    const repoNames = new Map<string, string>()
+    if (repoRes?.stdout) {
+      try {
+        const rp = JSON.parse(repoRes.stdout) as { ok?: boolean; result?: { repos?: Array<{ id?: string; displayName?: string; name?: string }> } }
+        if (rp?.ok === true && Array.isArray(rp.result?.repos)) {
+          for (const r of rp.result.repos) {
+            if (typeof r?.id === 'string' && r.id.trim()) {
+              const rn = (typeof r.displayName === 'string' && r.displayName.trim()) || (typeof r.name === 'string' && r.name.trim()) || ''
+              if (rn) repoNames.set(r.id.trim(), rn)
+            }
+          }
+        }
+      } catch { /* ignore */ }
+    }
+    const parsed = JSON.parse(wtRes.stdout) as {
+      ok?: boolean
+      result?: { worktrees?: Array<Record<string, unknown>> }
+      error?: { code?: string; message?: string }
+    }
+    if (parsed?.ok !== true) {
+      const errText = `${parsed?.error?.code || ''} ${parsed?.error?.message || ''}`.trim()
+      return {
+        ok: false,
+        code: isOfflineError(errText) ? 'offline' : 'not-found',
+        error: errText || `Could not list workspaces on paired host "${cleanEnv}"`
+      }
+    }
+    const strippedTarget = cleanWsId.replace(/^(?:id:|identity:)/, '')
+    const rows = Array.isArray(parsed.result?.worktrees) ? parsed.result.worktrees : []
+    const matched = rows.find(r => {
+      if (!r || typeof r !== 'object') return false
+      const id = typeof r.id === 'string' ? r.id.trim() : ''
+      const identityKey = typeof (r.identity as { key?: unknown } | undefined)?.key === 'string'
+        ? String((r.identity as { key: string }).key).trim()
+        : ''
+      return (
+        id === cleanWsId ||
+        id === strippedTarget ||
+        (identityKey && (identityKey === cleanWsId || identityKey === strippedTarget || `identity:${identityKey}` === cleanWsId))
+      )
+    })
+    if (matched) {
+      const desc = toDescriptor(matched, repoNames)
+      if (desc) return { ok: true, worktree: desc }
+    }
+    return { ok: false, code: 'not-found', error: `Workspace "${cleanWsId}" was not found on paired host "${cleanEnv}"` }
+  } catch (err) {
+    const e = err as Error & { stderr?: string; stdout?: string; code?: string }
+    const errText = `${e.code || ''} ${e.stderr || ''} ${e.stdout || ''} ${e.message || ''}`.trim()
+    return {
+      ok: false,
+      code: isOfflineError(errText) ? 'offline' : 'not-found',
+      error: errText || `Paired host "${cleanEnv}" is unreachable`
+    }
+  }
+}
+
+export async function discoverRemoteCatalog(
+  orcaBin: string,
+  environmentId: string,
+  options: RemoteDiscoveryOptions = {}
+): Promise<{ ok: true; catalog: CrCatalog } | { ok: false; error: string }> {
+  const cleanEnv = environmentId.trim()
+  if (!cleanEnv) return { ok: false, error: 'Missing paired environment ID' }
+  const useCache = !options.execCli && !options.bypassCache
+  const now = Date.now()
+  if (useCache) {
+    const hit = remoteCatalogCache.get(cleanEnv)
+    if (hit && now < hit.expiresAt) {
+      return { ok: true, catalog: structuredClone(hit.value) }
+    }
+  }
+  const runner = options.execCli ?? defaultRemoteCliRunner
+  const timeout = options.timeoutMs ?? 8000
+
+  const [installedRes, modelsRes] = await Promise.allSettled([
+    runner(orcaBin, ['agent', 'installed', '--environment', cleanEnv, '--json'], { timeout, maxBuffer: 4 * 1024 * 1024 }),
+    runner(orcaBin, ['agent', 'models', '--environment', cleanEnv, '--json'], { timeout, maxBuffer: 8 * 1024 * 1024 })
+  ])
+
+  if (installedRes.status === 'rejected' && modelsRes.status === 'rejected') {
+    const errText = String(installedRes.reason?.stderr || installedRes.reason?.message || installedRes.reason || 'Remote host unreachable')
+    return { ok: false, error: errText }
+  }
+
+  const fallbackAgents = createFallbackAgents()
+  const sources = Object.fromEntries(Object.keys(fallbackAgents).map(id => [id, 'builtin'])) as CrCatalog['sources']
+  const installedAgents: Partial<Record<AgentId, boolean>> = {}
+  let sawInstalledList = false
+
+  if (installedRes.status === 'fulfilled') {
+    try {
+      const parsed = JSON.parse(installedRes.value.stdout) as {
+        ok?: boolean
+        result?: { agents?: Array<{ id?: unknown }> } | Array<{ id?: unknown }>
+      }
+      if (parsed?.ok === true) {
+        const arr = Array.isArray(parsed.result)
+          ? parsed.result
+          : Array.isArray(parsed.result?.agents)
+            ? parsed.result.agents
+            : null
+        if (arr) {
+          sawInstalledList = true
+          for (const a of DEFAULT_AGENT_ORDER) installedAgents[a] = false
+          for (const entry of arr) {
+            const id = typeof entry?.id === 'string' ? entry.id.trim() : ''
+            if (isAgentId(id)) installedAgents[id] = true
+          }
+        }
+      }
+    } catch {
+      // Ignore malformed installed list; models response may still identify installed agents.
+    }
+  }
+
+  const liveAgents: Partial<Record<StandardAgentId, CatalogModel[]>> = {}
+  const configuredModels: Partial<Record<StandardAgentId, string>> = {}
+  let devinVendors: DevinVendorGroup[] | undefined
+  let devinSource: CatalogSourceKind = 'builtin'
+  const supportedStd = new Set<string>(['codex', 'claude', 'antigravity', 'pi', 'mimo-code', 'cursor', 'opencode'])
+
+  if (modelsRes.status === 'fulfilled') {
+    try {
+      const parsed = JSON.parse(modelsRes.value.stdout) as {
+        ok?: boolean
+        result?:
+          | Array<{ agent?: unknown; models?: RawOrcaCatalogModel[]; configuredModelId?: unknown }>
+          | { agents?: Array<{ agent?: unknown; models?: RawOrcaCatalogModel[]; configuredModelId?: unknown }> }
+      }
+      if (parsed?.ok === true) {
+        const entries = Array.isArray(parsed.result)
+          ? parsed.result
+          : Array.isArray(parsed.result?.agents)
+            ? parsed.result.agents
+            : []
+        for (const entry of entries) {
+          const agentRaw = typeof entry?.agent === 'string' ? entry.agent.trim() : ''
+          const rawModels = Array.isArray(entry?.models) ? entry.models : []
+          if (!agentRaw) continue
+          if (isAgentId(agentRaw) && !sawInstalledList) {
+            installedAgents[agentRaw] = true
+          }
+          if (agentRaw === 'devin' && rawModels.length > 0) {
+            const parsedDevin = parseDevinOrcaCatalogModels(rawModels)
+            if (parsedDevin.length > 0) {
+              devinVendors = parsedDevin.map(v => ({
+                vendor: v.vendor,
+                models: rankDevinFamiliesForVendor(v.vendor, v.models)
+              }))
+              devinSource = 'orca-cache'
+            }
+            continue
+          }
+          if (!supportedStd.has(agentRaw) || rawModels.length === 0) continue
+          const stdAgent = agentRaw as StandardAgentId
+          const normalized = normalizeStandardAgentModels(stdAgent, rawModels)
+          if (normalized.length > 0) {
+            const cfgModel = typeof entry.configuredModelId === 'string' && entry.configuredModelId.trim()
+              ? entry.configuredModelId.trim()
+              : undefined
+            if (cfgModel) configuredModels[stdAgent] = cfgModel
+            liveAgents[stdAgent] = stdAgent === 'mimo-code'
+              ? rankStandardModels('mimo-code', normalized, cfgModel)
+              : normalized
+            sources[stdAgent] = 'orca-cache'
+          }
+        }
+      }
+    } catch {
+      // Fall back to builtin models while keeping installedAgents accuracy.
+    }
+  }
+
+  if (!sawInstalledList && Object.keys(installedAgents).length === 0) {
+    return { ok: false, error: `Paired host "${cleanEnv}" returned no readable agent inventory` }
+  }
+
+  const agents: Record<StandardAgentId, CatalogModel[]> = {
+    codex: liveAgents.codex ?? fallbackAgents.codex,
+    claude: liveAgents.claude ?? fallbackAgents.claude,
+    antigravity: liveAgents.antigravity ?? fallbackAgents.antigravity,
+    pi: liveAgents.pi ?? fallbackAgents.pi,
+    'mimo-code': liveAgents['mimo-code'] ?? fallbackAgents['mimo-code'],
+    cursor: liveAgents.cursor ?? fallbackAgents.cursor,
+    opencode: liveAgents.opencode ?? fallbackAgents.opencode
+  }
+
+  const catalog: CrCatalog = {
+    devinVendors: devinVendors ?? createFallbackDevinVendors().map(v => ({
+      vendor: v.vendor,
+      models: rankDevinFamiliesForVendor(v.vendor, v.models)
+    })),
+    agents,
+    sources,
+    devinSource,
+    ...(Object.keys(configuredModels).length > 0 ? { configuredModels } : {}),
+    installedAgents,
+    targetHostId: `runtime:${cleanEnv}`,
+    updatedAt: Date.now()
+  }
+
+  if (useCache) {
+    remoteCatalogCache.set(cleanEnv, { expiresAt: Date.now() + REMOTE_CATALOG_CACHE_TTL_MS, value: catalog })
+  }
+  return { ok: true, catalog: structuredClone(catalog) }
+}
+
+export { extractEnvironmentIdFromHostId, isPairedRemoteHostId }

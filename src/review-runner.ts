@@ -16,6 +16,15 @@ export {
   validateProjectReviewPath, type ValidateProjectReviewPathOptions
 } from './runner/paths'
 
+export {
+  buildPairedRemoteWorkspaceKey, computeRemoteCapabilities, createLocalTargetRuntime,
+  createPairedRemoteTargetRuntime, envArgsForTarget, extractEnvironmentIdFromHostId,
+  isHostNamespacedWorkspaceKey, isNonLocalHostId, isPairedRemoteHostId,
+  normalizeRemoteWorkspacePath, normalizeTargetHostPlatform, remoteWorkspaceBaseName,
+  sameRemoteWorkspacePath, validateRemoteRelativePath,
+  type NormalizedRemoteWorkspacePathResult, type ValidateRemoteRelativePathResult
+} from './runner/remote-host'
+
 export { COORDINATOR_STATE_FILENAME, readCoordinatorState, writeCoordinatorState } from './runner/coordinator-state'
 
 export {

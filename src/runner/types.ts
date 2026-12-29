@@ -9,6 +9,8 @@ import type {
   CrReviewAgentLaunchResult,
   CrReviewLaunchResult,
   CrScopePreview,
+  CrTargetHostPlatform,
+  CrTargetRuntime,
   CrUserSignOff,
   FixDecisionStatus,
   FixSummaryDisposition,
@@ -36,6 +38,11 @@ export type FocusedWorkspaceInfo = {
   branch: string
   kind: 'folder' | 'worktree'
   hostId: string
+  targetRuntime?: CrTargetRuntime
+  environmentId?: string
+  environmentName?: string
+  hostPlatform?: CrTargetHostPlatform
+  remoteReviewDockInstalled?: boolean
   isBotWorkspace?: boolean
   isBotHomeOnly?: boolean
   coordinatorWorkspaceId?: string
