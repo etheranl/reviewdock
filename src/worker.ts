@@ -93,7 +93,7 @@ import type {
   StandardAgentId,
   SupportedUiLocale
 } from './protocol'
-import { attachAvailableRounds, buildRoundSnapshot, clearWorkspaceRun, computeRemoteCapabilities, continueFixAndReReview, continueNextRound, createLocalTargetRuntime, createPairedRemoteTargetRuntime, detectFocusedConversationForWorkspace, evaluateContinueFixAndReReview, execCli, extractEnvironmentIdFromHostId, finalizeRunLifecycle, type FocusedWorkspaceInfo, getActiveCodexLaunchSlots, getActiveDevinLaunchSlots, getRunStatus, hasActiveReviewForAgent, isConcreteBotWorkspacePath, isDesignProposalRun, isPairedRemoteHostId, isRunActive, latestWorkspaceRun, listWorkspaceDesignDocCandidates, markManagedAncestorStopped, MAX_DESIGN_DOCS, needsPostReviewFinalization, normalizeOwnerContinueNote, normalizeRemoteWorkspacePath, planRetryCarryForward, previewWorkspaceScopeAsync, probeRunLiveStates, readRunReportDocument, reapplyFixerPatch, reconcileExternalRunState, reconcileRunStatus, resolveActiveRunStartedAt, resolveEffectiveMaxRounds, resolveFixPlan, resolveGitScopeAsync, resolveNextRound, reuseRunRequest, revertFixerPatch, launchCapabilities, resolveOrcaCliBin, runMultiAgentReview, SAFE_SERVICE_TIER_RE, sameLocalWorkspacePath, sameRemoteWorkspacePath, selectWorkspace, setRunFindingDecision, signOffReviewRun, stopActiveReview, toRetryPreview, validateDesignDocPath, validateProjectReviewPath, validateRemoteRelativePath, verifyWorkspace, workspacePointerRun } from './review-runner'
+import { attachAvailableRounds, buildRemoteScopeToken, buildRoundSnapshot, clearWorkspaceRun, computeRemoteCapabilities, continueFixAndReReview, continueNextRound, createLocalTargetRuntime, createPairedRemoteTargetRuntime, detectFocusedConversationForWorkspace, evaluateContinueFixAndReReview, execCli, extractEnvironmentIdFromHostId, finalizeRunLifecycle, type FocusedWorkspaceInfo, getActiveCodexLaunchSlots, getActiveDevinLaunchSlots, getRunStatus, hasActiveReviewForAgent, isConcreteBotWorkspacePath, isDesignProposalRun, isPairedRemoteHostId, isRunActive, latestWorkspaceRun, listWorkspaceDesignDocCandidates, markManagedAncestorStopped, MAX_DESIGN_DOCS, needsPostReviewFinalization, normalizeOwnerContinueNote, normalizeRemoteWorkspacePath, planRetryCarryForward, previewWorkspaceScopeAsync, probeRunLiveStates, readRunReportDocument, reapplyFixerPatch, reconcileExternalRunState, reconcileRunStatus, resolveActiveRunStartedAt, resolveEffectiveMaxRounds, resolveFixPlan, resolveGitScopeAsync, resolveNextRound, reuseRunRequest, revertFixerPatch, launchCapabilities, resolveOrcaCliBin, runMultiAgentReview, SAFE_SERVICE_TIER_RE, sameLocalWorkspacePath, sameRemoteWorkspacePath, selectWorkspace, setRunFindingDecision, signOffReviewRun, stopActiveReview, toRetryPreview, validateDesignDocPath, validateProjectReviewPath, validateRemoteRelativePath, verifyWorkspace, workspacePointerRun } from './review-runner'
 
 export { extractCodexModelAndEffort, injectCodexServiceTierIntoCommand }
 
@@ -823,6 +823,188 @@ export function isPathContainedInDirForPlatform(
   return Boolean(rel) && !rel.startsWith('..') && !path.isAbsolute(rel)
 }
 
+const DEFAULT_PANEL_TRANSPORT_MAX_BYTES = 220 * 1024
+
+function truncateTransportString(value: string | undefined, maxChars: number): string | undefined {
+  if (typeof value !== 'string') return value
+  if (value.length <= maxChars) return value
+  return value.slice(0, Math.max(1, maxChars - 1)) + '…'
+}
+
+function isLedgerEntryOpenBlockerForTransport(entry: CrFindingsLedger['entries'][number]): boolean {
+  if (entry.severity !== 'high' && entry.severity !== 'medium') return false
+  if (entry.validity === 'rejected' || entry.validity === 'withdrawn') return false
+  if (entry.disposition === 'accepted_risk' || entry.disposition === 'wont_fix' || entry.disposition === 'deferred') return false
+  if (entry.verification === 'fixed') return false
+  return true
+}
+
+function transportEntryPriority(entry: CrFindingsLedger['entries'][number]): number {
+  const openBlocker = isLedgerEntryOpenBlockerForTransport(entry)
+  const sevRank = entry.severity === 'high' ? 0 : entry.severity === 'medium' ? 1 : entry.severity === 'low' ? 2 : 3
+  if (openBlocker) return sevRank
+  const closed =
+    entry.validity === 'rejected' ||
+    entry.validity === 'withdrawn' ||
+    entry.disposition === 'accepted_risk' ||
+    entry.disposition === 'wont_fix' ||
+    entry.disposition === 'deferred' ||
+    entry.verification === 'fixed'
+  return (closed ? 20 : 10) + sevRank
+}
+
+/**
+ * Pure, non-mutating IPC transport projection ensuring `orca.panels.post("cr.runChanged", ...)`
+ * and panel RPC run snapshots stay safely under Orca's 256 KiB post payload ceiling.
+ * Disk `run-meta.json` and `findings-ledger.json` are NEVER modified.
+ */
+export function projectRunForPanelTransport<T extends CrReviewLaunchResult | null>(
+  run: T,
+  maxBytes = DEFAULT_PANEL_TRANSPORT_MAX_BYTES
+): T {
+  if (!run) return run
+  const budget = Math.max(32 * 1024, Math.floor(maxBytes))
+  const projected = structuredClone(run) as CrReviewLaunchResult
+
+  // Stage 0: Always strip `findingsLedger.entries[].history` (unused by panel UI).
+  if (projected.findingsLedger && Array.isArray(projected.findingsLedger.entries)) {
+    for (const entry of projected.findingsLedger.entries) {
+      if (Array.isArray(entry.history) && entry.history.length > 0) {
+        entry.history = []
+      }
+    }
+  }
+  const measure = () => Buffer.byteLength(JSON.stringify(projected), 'utf8')
+  if (measure() <= budget) return projected as T
+
+  // Stage 1: Gracefully trim verbose per-entry text fields & redundant observation/verification details.
+  if (projected.findingsLedger && Array.isArray(projected.findingsLedger.entries)) {
+    for (const entry of projected.findingsLedger.entries) {
+      entry.detail = truncateTransportString(entry.detail, 240)
+      entry.evidence = truncateTransportString(entry.evidence, 240)
+      entry.leadReason = truncateTransportString(entry.leadReason, 220)
+      entry.leadRevisedSummary = truncateTransportString(entry.leadRevisedSummary, 220)
+      entry.leadRecommendedFix = truncateTransportString(entry.leadRecommendedFix, 220)
+      entry.validityReason = truncateTransportString(entry.validityReason, 180)
+      entry.dispositionReason = truncateTransportString(entry.dispositionReason, 180)
+      entry.verificationReason = truncateTransportString(entry.verificationReason, 180)
+      entry.counterEvidence = truncateTransportString(entry.counterEvidence, 180)
+      if (Array.isArray(entry.observations) && entry.observations.length > 0) {
+        entry.observations = entry.observations.slice(-4).map((o) => ({
+          ...o,
+          ...(o.title ? { title: truncateTransportString(o.title, 160)! } : {}),
+          ...(o.detail ? { detail: truncateTransportString(o.detail, 120) } : {}),
+          ...(o.evidence ? { evidence: truncateTransportString(o.evidence, 120) } : {})
+        }))
+      }
+      if (Array.isArray(entry.verifications) && entry.verifications.length > 0) {
+        entry.verifications = entry.verifications.slice(-4).map((v) => ({
+          ...v,
+          ...(v.reason ? { reason: truncateTransportString(v.reason, 120) } : {}),
+          ...(v.evidence ? { evidence: truncateTransportString(v.evidence, 120) } : {})
+        }))
+      }
+    }
+  }
+  if (Array.isArray(projected.dedupedFindings)) {
+    for (const f of projected.dedupedFindings) {
+      f.detail = truncateTransportString(f.detail, 240)
+      f.evidence = truncateTransportString(f.evidence, 240)
+    }
+  }
+  if (projected.leadConfirmation?.summary) {
+    projected.leadConfirmation.summary = truncateTransportString(projected.leadConfirmation.summary, 1200)
+  }
+  if (measure() <= budget) return projected as T
+
+  // Stage 2: When findingsLedger is populated, trim redundant dedupedFindings copy.
+  if (
+    projected.findingsLedger &&
+    Array.isArray(projected.findingsLedger.entries) &&
+    projected.findingsLedger.entries.length > 0 &&
+    Array.isArray(projected.dedupedFindings) &&
+    projected.dedupedFindings.length > 40
+  ) {
+    projected.dedupedFindings = projected.dedupedFindings.slice(0, 40)
+    if (measure() <= budget) return projected as T
+  }
+
+  // Stage 3: Compact and cap extreme ledgers (prioritizing open High/Medium blockers).
+  if (projected.findingsLedger && Array.isArray(projected.findingsLedger.entries) && projected.findingsLedger.entries.length > 0) {
+    const totalEntryCount = projected.findingsLedger.entries.length
+    const prioritized = [...projected.findingsLedger.entries]
+      .sort((a, b) => {
+        const pa = transportEntryPriority(a)
+        const pb = transportEntryPriority(b)
+        if (pa !== pb) return pa - pb
+        return (b.lastSeenRound || 0) - (a.lastSeenRound || 0)
+      })
+      .map((entry) => ({
+        issueId: entry.issueId,
+        severity: entry.severity,
+        ...(entry.file ? { file: entry.file } : {}),
+        ...(entry.line !== undefined ? { line: entry.line } : {}),
+        ...(entry.isDirectory ? { isDirectory: true } : {}),
+        title: truncateTransportString(entry.title, 140) || entry.issueId,
+        firstSeenRound: entry.firstSeenRound,
+        lastSeenRound: entry.lastSeenRound,
+        sources: entry.sources,
+        observations: [],
+        validity: entry.validity,
+        ...(entry.validityActor ? { validityActor: entry.validityActor } : {}),
+        ...(entry.withdrawnWithEvidence ? { withdrawnWithEvidence: true } : {}),
+        disposition: entry.disposition,
+        ...(entry.dispositionActor ? { dispositionActor: entry.dispositionActor } : {}),
+        verification: entry.verification,
+        ...(entry.verificationActor ? { verificationActor: entry.verificationActor } : {}),
+        ...(entry.requiresVerification ? { requiresVerification: true } : {}),
+        ...(entry.originalSeverity ? { originalSeverity: entry.originalSeverity } : {}),
+        ...(entry.leadDecision ? { leadDecision: entry.leadDecision } : {}),
+        ...(entry.leadSeverity ? { leadSeverity: entry.leadSeverity } : {}),
+        ...(entry.leadRank !== undefined ? { leadRank: entry.leadRank } : {}),
+        ...(entry.mergedInto ? { mergedInto: entry.mergedInto } : {}),
+        history: []
+      }))
+
+    projected.findingsLedger.entries = prioritized
+    if (measure() > budget) {
+      let lo = 0
+      let hi = prioritized.length
+      while (lo < hi) {
+        const mid = Math.ceil((lo + hi) / 2)
+        projected.findingsLedger.entries = prioritized.slice(0, mid)
+        if (measure() <= budget) lo = mid
+        else hi = mid - 1
+      }
+      projected.findingsLedger.entries = prioritized.slice(0, lo)
+      if (lo < totalEntryCount) {
+        projected.findingsLedger.truncatedForTransport = true
+        projected.findingsLedger.totalEntryCount = totalEntryCount
+      }
+    }
+    if (measure() <= budget) return projected as T
+  }
+
+  // Stage 4: Final defensive backstop for extreme non-ledger fields.
+  if (Array.isArray(projected.dedupedFindings) && projected.dedupedFindings.length > 0) {
+    projected.dedupedFindings = projected.dedupedFindings.slice(0, 20).map((f) => ({
+      ...f,
+      title: truncateTransportString(f.title, 140) || f.id,
+      detail: undefined,
+      evidence: undefined
+    }))
+  }
+  if (Array.isArray(projected.launched)) {
+    for (const item of projected.launched) {
+      if (item.error) item.error = truncateTransportString(item.error, 500)
+    }
+  }
+  if (measure() > budget && Array.isArray(projected.availableRounds) && projected.availableRounds.length > 5) {
+    projected.availableRounds = projected.availableRounds.slice(-5)
+  }
+  return projected as T
+}
+
 export function buildWatcherRunSignature(run: CrReviewLaunchResult): string {
   const launchedSig = (run.launched || [])
     .map(x => [
@@ -1016,7 +1198,10 @@ export default function activate(orca: OrcaWorkerApi): void {
         path: norm.normalized,
         hostId: w.hostId,
         hostPlatform: norm.hostPlatform,
-        ...(typeof w.projectId === 'string' && w.projectId.trim() ? { repoKey: `repo:${w.projectId.trim()}` } : {}),
+        ...(w.isBotHomeOnly ? { skipRepoInheritance: true } : {}),
+        ...(!w.isBotHomeOnly && typeof w.projectId === 'string' && w.projectId.trim()
+          ? { repoKey: `repo:${w.projectId.trim()}` }
+          : {}),
         displayName: w.displayName || w.project || undefined
       }
       workspaceCtxById.set(w.workspaceId, ctx)
@@ -1149,6 +1334,8 @@ export default function activate(orca: OrcaWorkerApi): void {
       remoteReviewDockInstalled: remoteHooksInstalled
     })
     const remoteCapabilities = computeRemoteCapabilities(targetRuntime)
+    const isRemoteBot = wt.botOwned === true
+    const remoteBotName = isRemoteBot ? (wt.displayName || wt.project || 'bot') : undefined
     const remoteWorkspace: FocusedWorkspaceInfo = {
       workspaceId: wt.id,
       hostId: targetRuntime.hostId,
@@ -1162,14 +1349,24 @@ export default function activate(orca: OrcaWorkerApi): void {
       environmentId,
       environmentName,
       hostPlatform: norm.hostPlatform,
-      remoteReviewDockInstalled: remoteHooksInstalled
+      remoteReviewDockInstalled: remoteHooksInstalled,
+      ...(isRemoteBot ? { isBotWorkspace: true, isBotHomeOnly: true } : {})
     }
     return {
       focusedCtx: {
         rawWorkspace: remoteWorkspace,
         targetWorkspace: remoteWorkspace,
-        isBotWorkspace: false,
-        isBotHomeOnly: false,
+        isBotWorkspace: isRemoteBot,
+        isBotHomeOnly: isRemoteBot,
+        ...(isRemoteBot && remoteBotName
+          ? {
+              botWorkspace: {
+                workspaceId: wt.id,
+                name: remoteBotName,
+                path: norm.normalized
+              }
+            }
+          : {}),
         targetRuntime,
         remoteCapabilities,
         ...(remoteCatRes.ok ? { remoteCatalog: remoteCatRes.catalog } : {})
@@ -2534,7 +2731,7 @@ export default function activate(orca: OrcaWorkerApi): void {
         return res ? structuredClone(res) : null
       }
     }
-    const promise = probeRunLiveStates(run)
+    const promise = probeRunLiveStates(run, undefined, { uiLocale })
       .then((probed) => {
         if (probed && ttlMs > 0) {
           // Key cached snapshot by the post-probe revision so throttled liveState persistence doesn't bust the next immediate poll.
@@ -2673,7 +2870,7 @@ export default function activate(orca: OrcaWorkerApi): void {
         // Keep base eligibility if live workspace config resolution fails transiently.
       }
     }
-    return enriched
+    return projectRunForPanelTransport(enriched)
   }
 
   function postRunChanged(run: CrReviewLaunchResult): void {
@@ -2906,50 +3103,62 @@ export default function activate(orca: OrcaWorkerApi): void {
       const requestedMode: ReviewMode = isReviewMode(input?.mode)
         ? input!.mode
         : normalizeReviewMode(effective.reviewMode)
+      const scopeHostId = targetRuntime?.hostId || workspace.hostId
+      const scopeToken = buildRemoteScopeToken(scopeHostId, requestedScope, requestedMode)
       const envName =
         (targetRuntime?.kind === 'paired-remote' ? targetRuntime.environmentName : workspace.environmentName) ||
         workspace.hostId
-      const effectiveMode =
-        requestedScope === 'conversation'
-          ? 'conversation'
-          : requestedScope === 'full-repo'
-            ? 'full-repo'
-            : requestedScope === 'branch'
-              ? 'branch'
-              : requestedScope === 'last-commit'
-                ? 'last-commit'
-                : 'uncommitted'
-      const isDesignProposal = requestedScope === 'conversation'
+      const effectiveMode = isBotHomeOnly
+        ? ('non-git' as const)
+        : requestedScope === 'conversation'
+          ? ('conversation' as const)
+          : ('remote' as const)
+      const isDesignProposal = !isBotHomeOnly && requestedScope === 'conversation'
       const reviewers = effective.reviewers
       const fallbackCoordAgent = reviewers.length > 0 ? baseAgentOf(reviewers[0]) : baseAgentOf(effective.defaultAgent)
       const fixPlanPreview = resolveFixPlan({
         policy: effective.reviewPolicy,
-        isGitWorkspace: true,
+        isGitWorkspace: !isBotHomeOnly,
         isDesignProposal,
         dispatchMode: 'orchestrated',
         coordinatorStrategy: 'launched-session',
         coordinatorAgent: fallbackCoordAgent,
         reviewers,
-        reviewMode: requestedMode
+        reviewMode: requestedMode,
+        isBotHomeOnly
       })
+      if (resolvedProfile.workspaceKey) {
+        lastResolvedScopeByWs.set(resolvedProfile.workspaceKey, {
+          reviewMode: requestedMode,
+          reviewScope: requestedScope,
+          scopeToken
+        })
+      }
       const retryPreview = computeRetryPreviewForWorkspace(workspace, effective, {
         reviewMode: requestedMode,
         reviewScope: requestedScope,
+        scopeToken,
         workspaceKey: resolvedProfile.workspaceKey
       })
       return {
+        scopeToken,
         reviewMode: requestedMode,
         requestedMode: requestedScope,
         effectiveMode,
-        isGit: true,
+        isGit: !isBotHomeOnly,
         ...(workspace.branch ? { branch: workspace.branch } : {}),
         uncommittedCount: 0,
-        summary: `Remote host (${envName}) — git scope resolved on remote host at launch`,
+        summary: isBotHomeOnly
+          ? `Remote Bot Home (${envName}) — strictly read-only`
+          : `Remote host (${envName}) — git scope resolved on remote host at launch`,
         isRemoteUnprobed: true,
         ...(targetRuntime ? { targetRuntime } : {}),
         remoteCapabilities,
         workspaceKey: resolvedProfile.workspaceKey,
         targetWorkspaceId: workspace.workspaceId,
+        ...(focusedCtx.isBotWorkspace && focusedCtx.botWorkspace
+          ? { botWorkspaceId: focusedCtx.botWorkspace.workspaceId }
+          : {}),
         fixPlanPreview,
         ...(retryPreview ? { retryPreview } : {})
       }
@@ -3042,13 +3251,14 @@ export default function activate(orca: OrcaWorkerApi): void {
       const fallbackCoordAgent = reviewers.length > 0 ? baseAgentOf(reviewers[0]) : baseAgentOf(effective.defaultAgent)
       return resolveFixPlan({
         policy: effective.reviewPolicy,
-        isGitWorkspace: true,
-        isDesignProposal: requestedScope === 'conversation',
+        isGitWorkspace: !isBotHomeOnly,
+        isDesignProposal: !isBotHomeOnly && requestedScope === 'conversation',
         dispatchMode: 'orchestrated',
         coordinatorStrategy: 'launched-session',
         coordinatorAgent: fallbackCoordAgent,
         reviewers,
-        reviewMode: requestedMode
+        reviewMode: requestedMode,
+        isBotHomeOnly
       })
     }
     const valid = validateProjectReviewPath(workspace.path, [], { allowBotWorkspace: isBotHomeOnly })
@@ -3250,19 +3460,26 @@ export default function activate(orca: OrcaWorkerApi): void {
     const resolvedScope = isPairedRemote && targetRuntime?.kind === 'paired-remote'
       ? {
           preview: {
-            requestedScope,
-            effectiveMode: requestedScope === 'conversation' ? ('conversation' as const) : ('remote' as const),
-            isGit: true,
-            hasUncommitted: false,
-            hasBranchCommits: false,
+            requestedMode: requestedScope,
+            reviewMode: requestedMode,
+            effectiveMode: isBotHomeOnly
+              ? ('non-git' as const)
+              : requestedScope === 'conversation'
+                ? ('conversation' as const)
+                : ('remote' as const),
+            isGit: !isBotHomeOnly,
             uncommittedCount: 0,
-            branchCommitCount: 0,
-            summary: `Remote host (${targetRuntime.environmentName}) — git scope resolved on remote host at launch`,
-            scopeToken: `remote:${targetRuntime.hostId}:${requestedScope}:${requestedMode}`,
+            summary: isBotHomeOnly
+              ? `Remote Bot Home (${targetRuntime.environmentName}) — strictly read-only`
+              : `Remote host (${targetRuntime.environmentName}) — git scope resolved on remote host at launch`,
+            scopeToken: buildRemoteScopeToken(targetRuntime.hostId, requestedScope, requestedMode),
+            isRemoteUnprobed: true,
             targetRuntime,
             remoteCapabilities: computeRemoteCapabilities(targetRuntime)
           },
-          promptText: `Remote host (${targetRuntime.environmentName}) — resolve ${requestedScope} scope natively on remote host.`
+          promptText: isBotHomeOnly
+            ? `Remote Bot Home (${targetRuntime.environmentName}) — strictly read-only conversation review.`
+            : `Remote host (${targetRuntime.environmentName}) — resolve ${requestedScope} scope natively on remote host.`
         }
       : await resolveGitScopeAsync(
           workspace.path,

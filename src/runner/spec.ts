@@ -3134,12 +3134,14 @@ export function buildRemoteFederatedCoordinatorSpecMarkdown(
   const progressExample = isWin
     ? [
         '```powershell',
-        `orca orchestration task-update --note 'REVIEWDOCK_PROGRESS:{"stage":"dispatching","round":${round},"resolvedScopeSummary":"<scope-summary>","remoteReportDir":"<dir>"}'`,
+        `# Preserve --from from your Orca dispatch preamble when running task-update:`,
+        `orca orchestration task-update --from <preamble-from> --note 'REVIEWDOCK_PROGRESS:{"stage":"dispatching","round":${round},"resolvedScopeSummary":"<scope-summary>","remoteReportDir":"<dir>"}'`,
         '```'
       ].join('\n')
     : [
         '```sh',
-        `orca orchestration task-update --note 'REVIEWDOCK_PROGRESS:{"stage":"dispatching","round":${round},"resolvedScopeSummary":"<scope-summary>","remoteReportDir":"<dir>"}'`,
+        `# Preserve --from from your Orca dispatch preamble when running task-update:`,
+        `orca orchestration task-update --from '<preamble-from>' --note 'REVIEWDOCK_PROGRESS:{"stage":"dispatching","round":${round},"resolvedScopeSummary":"<scope-summary>","remoteReportDir":"<dir>"}'`,
         '```'
       ].join('\n')
 
@@ -3262,13 +3264,15 @@ export function buildRemoteFederatedCoordinatorSpecMarkdown(
     ? [
         '```powershell',
         `$BundlePath = Join-Path $RemoteReportDir 'federated-bundle.md'`,
-        `orca orchestration send --type worker_done --outcome succeeded --subject 'ReviewDock remote review complete' --body-file $BundlePath`,
+        `# REQUIRED: Copy the exact --from, --task-id, and --dispatch-id flags from your Orca dispatch preamble:`,
+        `orca orchestration send --from <preamble-from> --type worker_done --outcome succeeded --subject 'ReviewDock remote review complete' --body-file $BundlePath --task-id <preamble-task-id> --dispatch-id <preamble-dispatch-id>`,
         '```'
       ].join('\n')
     : [
         '```sh',
         'BUNDLE_PATH="$REMOTE_REPORT_DIR/federated-bundle.md"',
-        'orca orchestration send --type worker_done --outcome succeeded --subject \'ReviewDock remote review complete\' --body-file "$BUNDLE_PATH"',
+        '# REQUIRED: Copy the exact --from, --task-id, and --dispatch-id flags from your Orca dispatch preamble:',
+        'orca orchestration send --from \'<preamble-from>\' --type worker_done --outcome succeeded --subject \'ReviewDock remote review complete\' --body-file "$BUNDLE_PATH" --task-id \'<preamble-task-id>\' --dispatch-id \'<preamble-dispatch-id>\'',
         '```'
       ].join('\n')
 
@@ -3398,7 +3402,7 @@ export function buildRemoteFederatedCoordinatorSpecMarkdown(
     keepSubReviewersOpen
       ? '2. Keep sub-reviewer sessions open per `autoCloseCompletedSessions: false`.'
       : '2. Release settled sub-reviewers on this host via `orca orchestration worker-release --environment local --dispatch <dispatchId> --json`.',
-    '3. Deliver the federated bundle back to the local ReviewDock Run and end your turn immediately:',
+    '3. Deliver the federated bundle back to the local ReviewDock Run (preserving the exact `--from`, `--task-id`, and `--dispatch-id` values injected in your Orca dispatch preamble so Orca settles this exact task and dispatch) and end your turn immediately:',
     bundleDeliveryCmd,
     ''
   ].join('\n')

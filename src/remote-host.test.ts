@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process'
 import * as fs from 'node:fs'
 import * as os from 'node:os'
 import * as path from 'node:path'
-import { assert, test } from 'orca/testing'
+import { assert, mockHost, mountWorker, test } from 'orca/testing'
 import {
   checkRemoteReviewDockInstalled,
   clearRemoteDiscoveryCaches,
@@ -23,6 +23,7 @@ import {
   applyRemoteProgressToRun,
   buildPairedRemoteWorkspaceKey,
   buildRemoteFederatedCoordinatorSpecMarkdown,
+  buildRemoteScopeToken,
   computeRemoteCapabilities,
   continueFixAndReReview,
   continueNextRound,
@@ -42,12 +43,15 @@ import {
   sameRemoteWorkspacePath,
   setRunFindingDecision,
   stopActiveReview,
+  summarizeLedgerForRemoteContinuation,
   validateRemoteRelativePath,
   verifyWorkspace,
   type FocusedWorkspaceInfo
 } from './review-runner'
-import type { CrCatalog, CrReviewLaunchResult } from './protocol'
+import type { CrCatalog, CrFindingsLedger, CrReviewLaunchResult } from './protocol'
 import { workspaceKey } from './runner/paths'
+import * as workerMain from './worker'
+import { projectRunForPanelTransport } from './worker'
 
 function withTempDir(fn: (dir: string) => void | Promise<void>): Promise<void> | void {
   const dir = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'rd-remote-test-'))
@@ -846,5 +850,510 @@ test('remote-host Phase 2: federated launch, progress sync, bundle mirror materi
       if (prevReportsRoot === undefined) delete process.env.CR_MODEL_SWITCHER_REPORTS_DIR
       else process.env.CR_MODEL_SWITCHER_REPORTS_DIR = prevReportsRoot
     }
+  })
+})
+
+test('remote-host Item #134 P0: real worker cr.getScopePreview returns matching scopeToken & effectiveMode, launches cr.runReview, and locks remote botOwned folders read-only', async () => {
+  await withTempDir(async (tmpDir) => {
+    clearRemoteDiscoveryCaches()
+    const tmpCfg = path.join(tmpDir, 'cr-models.json')
+    const tmpReports = path.join(tmpDir, 'reports')
+    fs.mkdirSync(tmpReports, { recursive: true })
+    const fakeCli = path.join(tmpDir, 'fake-orca-remote.py')
+    const cliLog = path.join(tmpDir, 'cli-log.jsonl')
+    fs.writeFileSync(
+      fakeCli,
+      `#!/usr/bin/env python3
+import json, sys
+args = sys.argv[1:]
+with open(${JSON.stringify(cliLog)}, 'a') as f:
+    f.write(json.dumps(args) + '\\n')
+if args[:2] == ['environment', 'list']:
+    print(json.dumps({'ok': True, 'result': {'environments': [{'id': 'env-win-01', 'name': 'remote-win-box', 'hostPlatform': 'win32'}]}}))
+elif args[:2] == ['plugin', 'list']:
+    print(json.dumps({'ok': True, 'result': {'plugins': [{'pluginKey': 'etheranl.reviewdock', 'status': 'running'}]}}))
+elif args[:2] == ['agent', 'installed']:
+    print(json.dumps({'ok': True, 'result': {'agents': [{'id': 'codex'}, {'id': 'antigravity'}]}}))
+elif args[:2] == ['agent', 'models']:
+    print(json.dumps({'ok': True, 'result': [
+        {'agent': 'codex', 'models': [{'id': 'gpt-6.3-astra', 'label': 'GPT-6.3-Astra', 'isDefault': True, 'efforts': [{'value': 'high', 'label': 'High'}]}]},
+        {'agent': 'antigravity', 'models': [{'id': 'gemini-4-neon', 'label': 'Gemini Neon', 'isDefault': True, 'efforts': [{'value': 'high', 'label': 'High'}]}]}
+    ]}))
+elif args[:2] == ['worktree', 'show']:
+    wt = args[args.index('--worktree') + 1] if '--worktree' in args else ''
+    if wt == 'folder:bot-remote-1':
+        print(json.dumps({'ok': True, 'result': {'botOwned': True, 'worktree': {'id': 'folder:bot-remote-1', 'repoId': 'folder-workspace:bot-remote-1', 'path': 'C:\\\\Users\\\\tester\\\\.orca\\\\bots\\\\sample-bot', 'displayName': 'sample-bot', 'branch': ''}}}))
+    else:
+        print(json.dumps({'ok': True, 'result': {'worktree': {'id': 'repo-win-1::D:/sample-app', 'repoId': 'repo-win-1', 'path': 'D:/sample-app', 'displayName': 'sample-app', 'branch': 'refs/heads/main'}}}))
+elif args[:2] == ['orchestration', 'run-create']:
+    print(json.dumps({'ok': True, 'result': {'runId': 'run_worker_p0'}}))
+elif args[:2] == ['orchestration', 'worker-start']:
+    print(json.dumps({'ok': True, 'result': {'dispatchId': 'ctx_worker_p0', 'taskId': 'task_worker_p0', 'runId': 'run_worker_p0'}}))
+else:
+    print(json.dumps({'ok': True, 'result': {}}))
+`,
+      { mode: 0o755 }
+    )
+
+    const prevCfg = process.env.CR_MODEL_SWITCHER_CONFIG_PATH
+    const prevSkip = process.env.CR_MODEL_SWITCHER_SKIP_DISCOVERY
+    const prevReports = process.env.CR_MODEL_SWITCHER_REPORTS_DIR
+    const prevOrcaBin = process.env.CR_MODEL_SWITCHER_ORCA_BIN
+    process.env.CR_MODEL_SWITCHER_CONFIG_PATH = tmpCfg
+    process.env.CR_MODEL_SWITCHER_SKIP_DISCOVERY = '1'
+    process.env.CR_MODEL_SWITCHER_REPORTS_DIR = tmpReports
+    process.env.CR_MODEL_SWITCHER_ORCA_BIN = fakeCli
+
+    const host = mockHost()
+    host.respond('workspace.readContext', { workspaceId: 'repo-win-1::D:/sample-app', displayName: 'sample-app', branch: 'main', terminals: [] })
+    host.respond('workspace.list', {
+      workspaces: [
+        { id: 'repo-win-1::D:/sample-app', kind: 'worktree', name: 'sample-app', path: 'D:/sample-app', hostId: 'runtime:env-win-01', branch: 'main' },
+        { id: 'folder:bot-remote-1', kind: 'folder', name: 'sample-bot', path: 'C:/Users/tester/.orca/bots/sample-bot', hostId: 'runtime:env-win-01', branch: '' }
+      ],
+      truncated: false
+    })
+    host.respond('statusBar.update', { ok: true })
+
+    const worker = await mountWorker(workerMain, { host })
+    try {
+      const state = await worker.request('cr.getState')
+      assert.equal(state.targetRuntime?.kind, 'paired-remote')
+      assert.equal(state.targetRuntime?.hostId, 'runtime:env-win-01')
+      assert.equal(state.catalog.installedAgents?.codex, true)
+      assert.equal(state.catalog.installedAgents?.antigravity, true)
+      assert.equal(state.catalog.installedAgents?.claude, false)
+
+      // 1. Verify cr.getScopePreview returns exact scopeToken & effectiveMode across all scopes.
+      for (const scope of ['auto', 'uncommitted', 'branch', 'last-commit', 'full-repo', 'conversation'] as const) {
+        const preview = await worker.request('cr.getScopePreview', { scope, mode: 'code' })
+        assert.equal(
+          preview.scopeToken,
+          buildRemoteScopeToken('runtime:env-win-01', scope, 'code'),
+          `cr.getScopePreview(${scope}) must return exact remote scopeToken`
+        )
+        assert.equal(
+          preview.effectiveMode,
+          scope === 'conversation' ? 'conversation' : 'remote',
+          `cr.getScopePreview(${scope}) must return accurate effectiveMode`
+        )
+        assert.equal(preview.requestedMode, scope)
+        assert.equal(preview.isGit, true)
+      }
+
+      // 2. Ensure reviewers are installed on remote, then launch cr.runReview with preview.scopeToken (NO REVIEW_SCOPE_CHANGED!).
+      const updatedSnap = await worker.request('cr.setReviewers', {
+        reviewers: ['codex', 'antigravity'],
+        expectedRevision: state.revision,
+        expectedWorkspaceKey: state.workspaceProfile?.workspaceKey ?? undefined
+      })
+      const autoPreview = await worker.request('cr.getScopePreview', { scope: 'auto', mode: 'code' })
+      const launched = await worker.request('cr.runReview', {
+        clientRequestId: 'req-worker-p0-launch',
+        expectedRevision: updatedSnap.revision,
+        scope: 'auto',
+        mode: 'code',
+        expectedScopeToken: autoPreview.scopeToken,
+        expectedTargetWorkspaceKey: updatedSnap.workspaceProfile?.workspaceKey ?? undefined
+      })
+      assert.equal(launched.executionMode, 'paired-remote-federated')
+      assert.equal(launched.scopeToken, autoPreview.scopeToken)
+      let settled = getRunStatus('req-worker-p0-launch')
+      for (let i = 0; i < 40 && (!settled || !settled.dispatchSettled); i++) {
+        await new Promise(r => setTimeout(r, 50))
+        settled = getRunStatus('req-worker-p0-launch')
+      }
+      assert.equal(settled?.dispatchSettled, true)
+      assert.equal(settled?.coordinatorDispatchId, 'ctx_worker_p0')
+
+      // 3. Switch to remote Bot Home (botOwned: true) -> recognized strictly as read-only!
+      host.respond('workspace.readContext', { workspaceId: 'folder:bot-remote-1', displayName: 'sample-bot', branch: '', terminals: [] })
+      const botState = await worker.request('cr.getState')
+      assert.equal(botState.isBotWorkspace, true)
+      assert.equal(botState.focusedWorkspace?.isBotWorkspace, true)
+      assert.equal(botState.botWorkspace?.workspaceId, 'folder:bot-remote-1')
+      const botPreview = await worker.request('cr.getScopePreview', { scope: 'auto', mode: 'code' })
+      assert.equal(botPreview.scopeToken, buildRemoteScopeToken('runtime:env-win-01', 'auto', 'code'))
+      assert.equal(botPreview.isGit, false)
+      assert.equal(botPreview.effectiveMode, 'non-git')
+      assert.equal(botPreview.botWorkspaceId, 'folder:bot-remote-1')
+      assert.equal(botPreview.fixPlanPreview?.executor, 'none')
+      assert.equal(botPreview.fixPlanPreview?.reason, 'bot-home-readonly')
+      const botFixPlan = await worker.request('cr.getFixPlanPreview', { scope: 'auto', mode: 'code' })
+      assert.equal(botFixPlan.reason, 'bot-home-readonly')
+    } finally {
+      await worker.deactivate()
+      clearRemoteDiscoveryCaches()
+      if (prevCfg === undefined) delete process.env.CR_MODEL_SWITCHER_CONFIG_PATH
+      else process.env.CR_MODEL_SWITCHER_CONFIG_PATH = prevCfg
+      if (prevSkip === undefined) delete process.env.CR_MODEL_SWITCHER_SKIP_DISCOVERY
+      else process.env.CR_MODEL_SWITCHER_SKIP_DISCOVERY = prevSkip
+      if (prevReports === undefined) delete process.env.CR_MODEL_SWITCHER_REPORTS_DIR
+      else process.env.CR_MODEL_SWITCHER_REPORTS_DIR = prevReports
+      if (prevOrcaBin === undefined) delete process.env.CR_MODEL_SWITCHER_ORCA_BIN
+      else process.env.CR_MODEL_SWITCHER_ORCA_BIN = prevOrcaBin
+    }
+  })
+})
+
+test('remote-host Item #134 P1: real Orca inbox payload/descending order, worker-show --full progressNote, preamble guidance, ledger summary, and zh-CN localization', async () => {
+  await withTempDir(async (tmpDir) => {
+    const prevReportsRoot = process.env.CR_MODEL_SWITCHER_REPORTS_DIR
+    process.env.CR_MODEL_SWITCHER_REPORTS_DIR = tmpDir
+    try {
+      const cfg = createDefaultConfig()
+      cfg.reviewers = ['codex', 'antigravity']
+      cfg.defaultAgent = 'codex'
+      const catalog: CrCatalog = {
+        devinVendors: [],
+        agents: {
+          codex: [{ id: 'gpt-6.3-astra', label: 'GPT-6.3-Astra', efforts: ['high'] }],
+          claude: [],
+          antigravity: [{ id: 'gemini-4-neon', label: 'Gemini Neon', efforts: ['high'] }],
+          pi: [],
+          'mimo-code': [],
+          cursor: [],
+          opencode: []
+        },
+        sources: { codex: 'orca-cache', claude: 'builtin', antigravity: 'orca-cache', pi: 'builtin', 'mimo-code': 'builtin', cursor: 'builtin', opencode: 'builtin' },
+        devinSource: 'builtin',
+        installedAgents: { codex: true, antigravity: true },
+        targetHostId: 'runtime:env-win-01',
+        updatedAt: Date.now()
+      }
+      const targetRuntime = createPairedRemoteTargetRuntime({
+        environmentId: 'env-win-01',
+        environmentName: 'remote-win-box',
+        hostPlatform: 'win32',
+        remoteReviewDockInstalled: true
+      })
+      const ws: FocusedWorkspaceInfo = {
+        workspaceId: 'repo-win-1::D:/sample-app',
+        hostId: targetRuntime.hostId,
+        kind: 'worktree',
+        path: 'D:/sample-app',
+        displayName: 'sample-app',
+        project: 'sample-app',
+        branch: 'main',
+        targetRuntime,
+        environmentId: 'env-win-01',
+        environmentName: 'remote-win-box',
+        hostPlatform: 'win32',
+        remoteReviewDockInstalled: true
+      }
+
+      // 1. Remote coordinator spec explicitly instructs preserving preamble --from, --task-id, --dispatch-id on both win32 & linux.
+      const dummyRun = runMultiAgentReview({
+        config: cfg,
+        workspace: ws,
+        catalog,
+        clientRequestId: 'req-p1-envelope-1',
+        execute: async (_bin, args) => {
+          if (args[1] === 'run-create') return { stdout: JSON.stringify({ ok: true, result: { runId: 'run_p1_001' } }), stderr: '' }
+          return { stdout: JSON.stringify({ ok: true, result: { dispatchId: 'ctx_p1_001', taskId: 'task_p1_001', runId: 'run_p1_001' } }), stderr: '' }
+        },
+        onSettled: () => {}
+      })
+      await new Promise(r => setTimeout(r, 40))
+      const liveRun = getRunStatus(dummyRun.clientRequestId)!
+
+      const winSpec = buildRemoteFederatedCoordinatorSpecMarkdown(liveRun, cfg, catalog, 'zh', { targetPlatform: 'win32' })
+      assert.ok(winSpec.includes('--from') && winSpec.includes('--task-id') && winSpec.includes('--dispatch-id'), 'win32 spec must include preamble --from/--task-id/--dispatch-id guidance')
+      const linuxSpec = buildRemoteFederatedCoordinatorSpecMarkdown(liveRun, cfg, catalog, 'zh', { targetPlatform: 'linux' })
+      assert.ok(linuxSpec.includes('--from') && linuxSpec.includes('--task-id') && linuxSpec.includes('--dispatch-id'), 'linux spec must include preamble --from/--task-id/--dispatch-id guidance')
+
+      // 2. summarizeLedgerForRemoteContinuation uses real LedgerFindingEntry fields (zero undefined!).
+      const sampleLedger: CrFindingsLedger = {
+        schemaVersion: 1,
+        runId: liveRun.runId,
+        round: 1,
+        updatedAt: new Date().toISOString(),
+        entries: [
+          {
+            issueId: 'RD-001',
+            severity: 'high',
+            file: 'src/auth.ts',
+            line: 42,
+            title: 'Missing signature verification',
+            firstSeenRound: 1,
+            lastSeenRound: 1,
+            sources: ['codex'],
+            observations: [],
+            validity: 'confirmed',
+            validityActor: 'lead',
+            disposition: 'accepted_risk',
+            dispositionActor: 'user',
+            verification: 'unverified',
+            leadDecision: 'confirm',
+            history: []
+          }
+        ]
+      }
+      const ledgerSummary = summarizeLedgerForRemoteContinuation(sampleLedger)
+      assert.ok(ledgerSummary, 'ledger summary must be produced')
+      assert.equal(ledgerSummary!.includes('undefined'), false, 'ledger summary must never contain undefined: ' + ledgerSummary)
+      assert.ok(ledgerSummary!.includes('validity=confirmed'))
+      assert.ok(ledgerSummary!.includes('disposition=accepted_risk'))
+      assert.ok(ledgerSummary!.includes('verification=unverified'))
+      assert.ok(ledgerSummary!.includes('user:disposition:accepted_risk'))
+      assert.ok(ledgerSummary!.includes('lead:confirm'))
+
+      // 3. worker-show --full --json delivers result.dispatch.progressNote even when task-list has NO note field!
+      const liveNote = 'REVIEWDOCK_PROGRESS:' + JSON.stringify({
+        stage: 'reviewing',
+        round: 1,
+        resolvedScopeSummary: 'Branch main..feat (2 commits)',
+        remoteReportDir: 'C:/Users/tester/.orca/cr-reports/sample-app/p1',
+        slots: [{ slotId: 'codex', stage: 'promptDelivered', liveState: 'working', high: 2, medium: 1 }]
+      })
+      let sawWorkerShowFull = false
+      const afterProgress = await probeRunLiveStates(liveRun, async (_bin, args) => {
+        if (args[1] === 'worker-show') {
+          sawWorkerShowFull = args.includes('--full')
+          return {
+            stdout: JSON.stringify({
+              ok: true,
+              result: {
+                dispatch: { id: 'ctx_p1_001', status: 'dispatched', progressNote: liveNote },
+                worker: { state: 'ready', stage: 'input_accepted' },
+                projection: { stage: { worker: 'ready', dispatch: 'dispatched', activity: 'working' }, outcome: 'in_progress', liveness: { verdict: 'live' } },
+                observation: { status: 'live' }
+              }
+            }),
+            stderr: ''
+          }
+        }
+        if (args[1] === 'task-list') {
+          return {
+            stdout: JSON.stringify({
+              ok: true,
+              result: { tasks: [{ id: 'task_p1_001', run_id: 'run_p1_001', status: 'dispatched', task_title: 'CR Remote' }] }
+            }),
+            stderr: ''
+          }
+        }
+        if (args[1] === 'inbox') {
+          return { stdout: JSON.stringify({ ok: true, result: { messages: [] } }), stderr: '' }
+        }
+        return { stdout: '{}', stderr: '' }
+      })
+      assert.equal(sawWorkerShowFull, true, 'probeRemoteFederatedRun must pass --full to worker-show')
+      assert.equal(afterProgress?.resolvedScopeSummary, 'Branch main..feat (2 commits)')
+      assert.equal(afterProgress?.remoteReportDir, 'C:/Users/tester/.orca/cr-reports/sample-app/p1')
+      const codexSlot = afterProgress?.launched.find(x => x.agent === 'codex')
+      assert.equal(codexSlot?.findings?.high, 2)
+      assert.equal(codexSlot?.liveState, 'working')
+
+      // 4. Real Orca inbox --full --json: descending sequence order + JSON-stringified payload with outcome='failed' wins over older succeeded!
+      const failedRun = await probeRunLiveStates(afterProgress!, async (_bin, args) => {
+        if (args[1] === 'worker-show') {
+          return {
+            stdout: JSON.stringify({
+              ok: true,
+              result: {
+                dispatch: { id: 'ctx_p1_001', status: 'failed', progressNote: null },
+                worker: { state: 'failed' },
+                projection: { outcome: 'failed', liveness: { verdict: 'exited' } }
+              }
+            }),
+            stderr: ''
+          }
+        }
+        if (args[1] === 'inbox') {
+          return {
+            stdout: JSON.stringify({
+              ok: true,
+              result: {
+                messages: [
+                  {
+                    id: 'msg_newer_fail',
+                    type: 'worker_done',
+                    subject: 'Remote coordinator failed',
+                    body: 'Remote git executable not found',
+                    payload: JSON.stringify({ taskId: 'task_p1_001', dispatchId: 'ctx_p1_001', outcome: 'failed' }),
+                    sequence: 200,
+                    created_at: '2026-12-31T06:00:00Z'
+                  },
+                  {
+                    id: 'msg_older_stale',
+                    type: 'worker_done',
+                    subject: 'Older attempt',
+                    body: 'stale bundle',
+                    payload: JSON.stringify({ taskId: 'task_p1_001', dispatchId: 'ctx_p1_001', outcome: 'succeeded' }),
+                    sequence: 199,
+                    created_at: '2026-12-31T05:55:00Z'
+                  }
+                ]
+              }
+            }),
+            stderr: ''
+          }
+        }
+        return { stdout: JSON.stringify({ ok: true, result: { tasks: [] } }), stderr: '' }
+      })
+      assert.equal(failedRun?.gate?.verdict, 'INCOMPLETE')
+      assert.equal(failedRun?.launched.every(x => x.status === 'failed' && x.error?.includes('Remote git executable not found')), true)
+
+      // 5. Localized zh-CN summary materialization from real inbox JSON-stringified payload!
+      const zhRun = runMultiAgentReview({
+        config: cfg,
+        workspace: ws,
+        catalog,
+        uiLocale: 'zh',
+        clientRequestId: 'req-p1-zh-locale',
+        resetRound: true,
+        execute: async (_bin, args) => {
+          if (args[1] === 'run-create') return { stdout: JSON.stringify({ ok: true, result: { runId: 'run_p1_zh' } }), stderr: '' }
+          return { stdout: JSON.stringify({ ok: true, result: { dispatchId: 'ctx_p1_zh', taskId: 'task_p1_zh', runId: 'run_p1_zh' } }), stderr: '' }
+        },
+        onSettled: () => {}
+      })
+      await new Promise(r => setTimeout(r, 40))
+      const liveZh = getRunStatus(zhRun.clientRequestId)!
+      const zhBundle = [
+        '```reviewdock-remote-bundle',
+        JSON.stringify({
+          schemaVersion: 1,
+          verdict: 'PASS',
+          reason: 'clean',
+          round: 1,
+          maxRounds: 3,
+          slotResults: [
+            { slotId: 'codex', status: 'accepted', parsed: true, verdict: 'pass', high: 0, medium: 0, low: 0, info: 0 },
+            { slotId: 'antigravity', status: 'accepted', parsed: true, verdict: 'pass', high: 0, medium: 0, low: 0, info: 0 }
+          ]
+        }),
+        '```'
+      ].join('\n')
+      const settledZh = await probeRunLiveStates(
+        liveZh,
+        async (_bin, args) => {
+          if (args[1] === 'worker-show') {
+            return { stdout: JSON.stringify({ ok: true, result: { dispatch: { status: 'completed' }, worker: { state: 'succeeded' }, projection: { outcome: 'succeeded', liveness: { verdict: 'exited' } } } }), stderr: '' }
+          }
+          if (args[1] === 'inbox') {
+            return {
+              stdout: JSON.stringify({
+                ok: true,
+                result: {
+                  messages: [
+                    {
+                      id: 'msg_zh_ok',
+                      type: 'worker_done',
+                      body: zhBundle,
+                      payload: JSON.stringify({ taskId: 'task_p1_zh', dispatchId: 'ctx_p1_zh', outcome: 'succeeded' }),
+                      sequence: 301,
+                      created_at: '2026-12-31T06:05:00Z'
+                    }
+                  ]
+                }
+              }),
+              stderr: ''
+            }
+          }
+          return { stdout: JSON.stringify({ ok: true, result: { tasks: [] } }), stderr: '' }
+        },
+        { uiLocale: 'zh-CN' }
+      )
+      assert.equal(settledZh?.gate?.verdict, 'PASS')
+      const zhSummaryText = fs.readFileSync(settledZh!.summaryDocPath!, 'utf8')
+      assert.ok(/评审|审阅|轮次|结论/.test(zhSummaryText), 'zh-CN locale must localize materialized review-summary.md, got: ' + zhSummaryText.slice(0, 200))
+    } finally {
+      if (prevReportsRoot === undefined) delete process.env.CR_MODEL_SWITCHER_REPORTS_DIR
+      else process.env.CR_MODEL_SWITCHER_REPORTS_DIR = prevReportsRoot
+    }
+  })
+})
+
+test('remote-host Item #134 P2: projectRunForPanelTransport caps bloated runs under 240 KiB, preserves open blockers, and leaves disk files untouched', () => {
+  withTempDir((tmpDir) => {
+    const hugeDetail = 'x'.repeat(600)
+    const entries: CrFindingsLedger['entries'] = []
+    for (let i = 1; i <= 2500; i++) {
+      const isOpenHigh = i <= 3
+      const isOpenMed = i >= 4 && i <= 6
+      entries.push({
+        issueId: `RD-${String(i).padStart(4, '0')}`,
+        severity: isOpenHigh ? 'high' : isOpenMed ? 'medium' : 'low',
+        file: `src/mod-${i % 20}.ts`,
+        line: i,
+        title: `Synthetic finding #${i} ${'detail '.repeat(12)}`,
+        detail: hugeDetail,
+        evidence: hugeDetail,
+        firstSeenRound: 1,
+        lastSeenRound: 2,
+        sources: ['codex'],
+        observations: [
+          { round: 1, slotId: 'codex', severity: 'low', title: `Obs ${i}`, detail: hugeDetail, evidence: hugeDetail }
+        ],
+        validity: 'confirmed',
+        disposition: isOpenHigh || isOpenMed ? 'open' : 'accepted_risk',
+        verification: 'unverified',
+        history: [
+          { round: 1, at: '2026-12-31T00:00:00Z', actor: 'reviewer', field: 'validity', to: 'confirmed', reason: hugeDetail }
+        ]
+      })
+    }
+
+    const bloatedRun = {
+      runId: '20261231T060000Z-bloat',
+      revision: 1,
+      clientRequestId: 'req-bloat-p2',
+      round: 2,
+      maxRounds: 3,
+      startedAt: Date.now(),
+      reportDir: tmpDir,
+      project: 'sample-app',
+      workspacePath: 'D:/sample-app',
+      workspaceId: 'repo-win-1::D:/sample-app',
+      hostId: 'runtime:env-win-01',
+      kind: 'worktree',
+      branch: 'main',
+      focus: '',
+      dispatchSettled: true,
+      ownerPid: 1,
+      allowPassAtMaxRoundsWithoutMediumOrHigh: true,
+      allowDirectFixAndReReview: false,
+      selectionSource: 'configured',
+      authorizedSubstitutes: [],
+      expected: ['codex'],
+      actual: ['codex'],
+      failed: [],
+      reportsComplete: true,
+      launched: [
+        { agent: 'codex', status: 'accepted', stage: 'reportReady', requested: {}, effective: {}, reportPath: path.join(tmpDir, 'codex-review.md') }
+      ],
+      findingsLedger: {
+        schemaVersion: 1,
+        runId: '20261231T060000Z-bloat',
+        round: 2,
+        updatedAt: new Date().toISOString(),
+        entries
+      }
+    } as unknown as CrReviewLaunchResult
+
+    const diskPath = path.join(tmpDir, 'run-meta.json')
+    const rawOriginal = JSON.stringify(bloatedRun)
+    fs.writeFileSync(diskPath, rawOriginal, 'utf8')
+    const originalBytes = Buffer.byteLength(rawOriginal, 'utf8')
+    assert.ok(originalBytes > 500 * 1024, `expected bloated run > 500 KiB, got ${originalBytes}`)
+
+    const projected = projectRunForPanelTransport(bloatedRun)
+    const projectedBytes = Buffer.byteLength(JSON.stringify(projected), 'utf8')
+    assert.ok(projectedBytes < 240 * 1024, `projected payload must stay under 240 KiB, got ${projectedBytes}`)
+    assert.equal(projected.findingsLedger?.truncatedForTransport, true)
+    assert.equal(projected.findingsLedger?.totalEntryCount, 2500)
+    assert.equal(projected.findingsLedger?.entries.every(e => Array.isArray(e.history) && e.history.length === 0), true)
+
+    // All 6 open High/Medium blockers must be preserved at the top!
+    const keptIds = new Set(projected.findingsLedger?.entries.map(e => e.issueId))
+    for (const mustKeep of ['RD-0001', 'RD-0002', 'RD-0003', 'RD-0004', 'RD-0005', 'RD-0006']) {
+      assert.ok(keptIds.has(mustKeep), `open blocker ${mustKeep} must be preserved in projected payload`)
+    }
+
+    // In-memory original & disk file remain 100% untouched!
+    assert.equal(bloatedRun.findingsLedger?.entries.length, 2500)
+    assert.equal(bloatedRun.findingsLedger?.entries[0].history.length, 1)
+    assert.equal(fs.readFileSync(diskPath, 'utf8'), rawOriginal)
   })
 })

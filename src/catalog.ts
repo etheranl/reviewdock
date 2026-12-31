@@ -2265,6 +2265,7 @@ export type RemoteWorktreeDescriptor = {
   project: string
   projectId?: string
   branch: string
+  botOwned?: boolean
 }
 
 export type RemoteDiscoveryOptions = {
@@ -2442,7 +2443,11 @@ export async function resolveRemoteWorktreeById(
   const stripBranchPrefix = (b: unknown): string =>
     typeof b === 'string' ? b.replace(/^refs\/heads\//, '').trim() : ''
 
-  const toDescriptor = (raw: Record<string, unknown>, repoNames?: Map<string, string>): RemoteWorktreeDescriptor | null => {
+  const toDescriptor = (
+    raw: Record<string, unknown>,
+    repoNames?: Map<string, string>,
+    explicitBotOwned?: boolean
+  ): RemoteWorktreeDescriptor | null => {
     const id = typeof raw.id === 'string' && raw.id.trim() ? raw.id.trim() : ''
     const wsPath = typeof raw.path === 'string' && raw.path.trim()
       ? raw.path.trim()
@@ -2453,6 +2458,7 @@ export async function resolveRemoteWorktreeById(
     const repoId = typeof raw.repoId === 'string' && raw.repoId.trim() ? raw.repoId.trim() : undefined
     const kindRaw = typeof raw.kind === 'string' ? raw.kind.trim().toLowerCase() : ''
     const isFolder = kindRaw === 'folder' || kindRaw === 'folder-workspace' || id.startsWith('folder:')
+    const botOwned = explicitBotOwned === true || raw.botOwned === true || raw.botHome === true || Boolean(raw.bot)
     const displayName =
       (typeof raw.displayName === 'string' && raw.displayName.trim()) ||
       (typeof raw.name === 'string' && raw.name.trim()) ||
@@ -2471,7 +2477,8 @@ export async function resolveRemoteWorktreeById(
       displayName,
       project,
       ...(repoId ? { projectId: repoId } : {}),
-      branch
+      branch,
+      ...(botOwned ? { botOwned: true } : {})
     }
   }
 
@@ -2486,9 +2493,9 @@ export async function resolveRemoteWorktreeById(
       ['worktree', 'show', '--worktree', selector, '--environment', cleanEnv, '--json'],
       { timeout, maxBuffer: 4 * 1024 * 1024 }
     )
-    const parsed = JSON.parse(stdout) as { ok?: boolean; result?: { worktree?: Record<string, unknown> }; error?: { code?: string; message?: string } }
+    const parsed = JSON.parse(stdout) as { ok?: boolean; result?: { worktree?: Record<string, unknown>; botOwned?: unknown }; error?: { code?: string; message?: string } }
     if (parsed?.ok === true && parsed.result?.worktree) {
-      const desc = toDescriptor(parsed.result.worktree)
+      const desc = toDescriptor(parsed.result.worktree, undefined, parsed.result.botOwned === true)
       if (desc) return { ok: true, worktree: desc }
     } else if (parsed?.error) {
       const errText = `${parsed.error.code || ''} ${parsed.error.message || ''}`

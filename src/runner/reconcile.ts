@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import * as fs from 'node:fs'
 import * as path from 'node:path'
+import { normalizeUiLocale } from '../catalog'
 import { baseAgentOf, isExtraSlotId, isValidReviewerSlotId, slotKeyOf } from '../config'
 import { isOwnerInstanceAlive, tryAcquireExclusiveLock } from '../lock'
 import type {
@@ -13,7 +14,8 @@ import type {
   FixerRole,
   LiveAgentState,
   ParsedFixPlanApproval,
-  ReviewerSlotId
+  ReviewerSlotId,
+  SupportedUiLocale
 } from '../protocol'
 import {
   COORDINATOR_STATE_FILENAME,
@@ -3168,7 +3170,7 @@ export function reconcileExternalRunState(run: Run): Run {
   return cloned
 }
 
-function extractFederatedInboxMessages(raw: string): Array<{
+type FederatedInboxMessage = {
   type?: string
   outcome?: string
   body?: string
@@ -3176,8 +3178,20 @@ function extractFederatedInboxMessages(raw: string): Array<{
   dispatchId?: string
   taskId?: string
   from?: string
+  sequence?: number
   createdAt?: number
-}> {
+}
+
+function parseTimestampMs(raw: unknown): number | undefined {
+  if (typeof raw === 'number' && Number.isFinite(raw)) return raw
+  if (typeof raw === 'string' && raw.trim()) {
+    const ms = Date.parse(raw.trim())
+    if (Number.isFinite(ms)) return ms
+  }
+  return undefined
+}
+
+function extractFederatedInboxMessages(raw: string): FederatedInboxMessage[] {
   try {
     const parsed = JSON.parse(raw) as {
       ok?: boolean
@@ -3194,35 +3208,42 @@ function extractFederatedInboxMessages(raw: string): Array<{
           : Array.isArray(parsed?.items)
             ? parsed.items
             : []
-    const out: Array<{
-      type?: string
-      outcome?: string
-      body?: string
-      subject?: string
-      dispatchId?: string
-      taskId?: string
-      from?: string
-      createdAt?: number
-    }> = []
+    const out: FederatedInboxMessage[] = []
     for (const row of list) {
       if (!row || typeof row !== 'object') continue
       const r = row as Record<string, unknown>
+      let payloadObj: Record<string, unknown> | undefined
+      if (typeof r.payload === 'string' && r.payload.trim().startsWith('{')) {
+        try {
+          const decoded = JSON.parse(r.payload) as unknown
+          if (decoded && typeof decoded === 'object' && !Array.isArray(decoded)) {
+            payloadObj = decoded as Record<string, unknown>
+          }
+        } catch { /* ignore malformed payload */ }
+      } else if (r.payload && typeof r.payload === 'object' && !Array.isArray(r.payload)) {
+        payloadObj = r.payload as Record<string, unknown>
+      }
       const body = typeof r.body === 'string' ? r.body : (typeof r.content === 'string' ? r.content : undefined)
       const type = typeof r.type === 'string' ? r.type : (typeof r.kind === 'string' ? r.kind : undefined)
-      const outcome = typeof r.outcome === 'string' ? r.outcome : undefined
+      const outcome =
+        (typeof r.outcome === 'string' && r.outcome.trim() ? r.outcome.trim() : undefined) ??
+        (typeof payloadObj?.outcome === 'string' && payloadObj.outcome.trim() ? payloadObj.outcome.trim() : undefined)
       const subject = typeof r.subject === 'string' ? r.subject : undefined
-      const rawDispatch = typeof r.dispatch_id === 'string'
-        ? r.dispatch_id
-        : (typeof r.dispatchId === 'string' ? r.dispatchId : undefined)
-      const taskId = typeof r.task_id === 'string'
-        ? r.task_id
-        : (typeof r.taskId === 'string' ? r.taskId : undefined)
+      const rawDispatch =
+        (typeof r.dispatch_id === 'string' && r.dispatch_id.trim() ? r.dispatch_id.trim() : undefined) ??
+        (typeof r.dispatchId === 'string' && r.dispatchId.trim() ? r.dispatchId.trim() : undefined) ??
+        (typeof payloadObj?.dispatchId === 'string' && payloadObj.dispatchId.trim() ? payloadObj.dispatchId.trim() : undefined) ??
+        (typeof payloadObj?.dispatch_id === 'string' && payloadObj.dispatch_id.trim() ? payloadObj.dispatch_id.trim() : undefined)
+      const taskId =
+        (typeof r.task_id === 'string' && r.task_id.trim() ? r.task_id.trim() : undefined) ??
+        (typeof r.taskId === 'string' && r.taskId.trim() ? r.taskId.trim() : undefined) ??
+        (typeof payloadObj?.taskId === 'string' && payloadObj.taskId.trim() ? payloadObj.taskId.trim() : undefined) ??
+        (typeof payloadObj?.task_id === 'string' && payloadObj.task_id.trim() ? payloadObj.task_id.trim() : undefined)
       const from = typeof r.from_handle === 'string'
         ? r.from_handle
         : (typeof r.from === 'string' ? r.from : undefined)
-      const createdAt = typeof r.created_at === 'number'
-        ? r.created_at
-        : (typeof r.createdAt === 'number' ? r.createdAt : undefined)
+      const sequence = typeof r.sequence === 'number' && Number.isFinite(r.sequence) ? r.sequence : undefined
+      const createdAt = parseTimestampMs(r.created_at) ?? parseTimestampMs(r.createdAt)
       out.push({
         ...(type ? { type } : {}),
         ...(outcome ? { outcome } : {}),
@@ -3231,6 +3252,7 @@ function extractFederatedInboxMessages(raw: string): Array<{
         ...(rawDispatch ? { dispatchId: rawDispatch.replace(/^dispatch:/, '') } : {}),
         ...(taskId ? { taskId } : {}),
         ...(from ? { from } : {}),
+        ...(sequence !== undefined ? { sequence } : {}),
         ...(createdAt !== undefined ? { createdAt } : {})
       })
     }
@@ -3238,6 +3260,47 @@ function extractFederatedInboxMessages(raw: string): Array<{
   } catch {
     return []
   }
+}
+
+function pickNewestMatchingInboxMessage(
+  messages: readonly FederatedInboxMessage[],
+  type: string,
+  coordDispatch: string
+): FederatedInboxMessage | undefined {
+  const byType = messages.filter(m => m.type === type)
+  if (byType.length === 0) return undefined
+  let candidates: FederatedInboxMessage[]
+  if (coordDispatch) {
+    const exact = byType.filter(m => m.dispatchId === coordDispatch)
+    candidates = exact.length > 0 ? exact : byType.filter(m => !m.dispatchId)
+  } else {
+    candidates = byType
+  }
+  if (candidates.length === 0) return undefined
+  const hasOrderSignal = candidates.some(m => m.sequence !== undefined || m.createdAt !== undefined)
+  if (!hasOrderSignal) {
+    return candidates[0]
+  }
+  let best = candidates[0]
+  for (let i = 1; i < candidates.length; i++) {
+    const cur = candidates[i]
+    if (cur.sequence !== undefined && best.sequence !== undefined) {
+      if (cur.sequence > best.sequence) best = cur
+      continue
+    }
+    if (cur.sequence !== undefined && best.sequence === undefined) {
+      best = cur
+      continue
+    }
+    if (cur.createdAt !== undefined && best.createdAt !== undefined) {
+      if (cur.createdAt > best.createdAt) best = cur
+      continue
+    }
+    if (cur.createdAt !== undefined && best.createdAt === undefined) {
+      best = cur
+    }
+  }
+  return best
 }
 
 function extractFederatedTaskNotes(raw: string): string[] {
@@ -3276,7 +3339,11 @@ function extractFederatedTaskNotes(raw: string): string[] {
   return notes
 }
 
-async function probeRemoteFederatedRun(run: Run, customExec?: Execute): Promise<Run> {
+async function probeRemoteFederatedRun(
+  run: Run,
+  customExec?: Execute,
+  uiLocale: SupportedUiLocale = 'en'
+): Promise<Run> {
   if (!run.dispatchSettled || run.stopRequestedAt || run.completedAt) return run
   const activeItems = run.launched.filter(x => x.status === 'accepted' && x.stage !== 'reportReady')
   if (activeItems.length === 0) return run
@@ -3293,7 +3360,7 @@ async function probeRemoteFederatedRun(run: Run, customExec?: Execute): Promise<
 
   const [workerShowRaw, taskListRaw, inboxRaw] = await Promise.all([
     coordDispatch && /^[a-zA-Z0-9._:-]+$/.test(coordDispatch)
-      ? runProbeCli(['orchestration', 'worker-show', '--dispatch', coordDispatch, '--environment', 'local', '--json'])
+      ? runProbeCli(['orchestration', 'worker-show', '--dispatch', coordDispatch, '--environment', 'local', '--full', '--json'])
           .then(r => r.stdout)
           .catch(() => '')
       : Promise.resolve(''),
@@ -3310,9 +3377,12 @@ async function probeRemoteFederatedRun(run: Run, customExec?: Execute): Promise<
   ])
 
   let workerState: string | undefined
+  let dispatchStatus: string | undefined
+  let workerOutcome: string | undefined
   let workerLiveness: string | undefined
   let workerWaitingOnHuman = false
   let workerLiveState: LiveAgentState | undefined
+  let dispatchProgressNote: string | undefined
   if (workerShowRaw) {
     try {
       const parsed = JSON.parse(workerShowRaw) as {
@@ -3321,45 +3391,80 @@ async function probeRemoteFederatedRun(run: Run, customExec?: Execute): Promise<
           state?: string
           liveness?: string
           waitingOnHuman?: unknown
-          observation?: { agentWait?: unknown }
+          observation?: { status?: string; agentWait?: unknown }
+          dispatch?: { status?: string; progressNote?: unknown }
+          worker?: { state?: string }
+          projection?: {
+            stage?: { worker?: string; dispatch?: string; activity?: string }
+            outcome?: string
+            liveness?: { verdict?: string } | string
+          }
         }
       }
       if (parsed?.ok === true && parsed.result) {
-        workerState = parsed.result.state
-        workerLiveness = parsed.result.liveness
+        const res = parsed.result
+        workerState = res.state ?? res.worker?.state ?? res.projection?.stage?.worker
+        dispatchStatus = res.dispatch?.status ?? res.projection?.stage?.dispatch
+        workerOutcome = res.projection?.outcome
+        workerLiveness =
+          (typeof res.liveness === 'string' ? res.liveness : undefined) ??
+          (typeof res.projection?.liveness === 'string'
+            ? res.projection.liveness
+            : res.projection?.liveness?.verdict) ??
+          res.observation?.status
+        if (typeof res.dispatch?.progressNote === 'string' && res.dispatch.progressNote.trim()) {
+          dispatchProgressNote = res.dispatch.progressNote.trim()
+        }
         workerWaitingOnHuman = Boolean(
-          (typeof parsed.result.waitingOnHuman === 'boolean' && parsed.result.waitingOnHuman) ||
-          (typeof parsed.result.waitingOnHuman === 'string' && !/^(no|none|false|unknown)$/i.test(parsed.result.waitingOnHuman)) ||
-          parsed.result.observation?.agentWait
+          (typeof res.waitingOnHuman === 'boolean' && res.waitingOnHuman) ||
+          (typeof res.waitingOnHuman === 'string' && !/^(no|none|false|unknown)$/i.test(res.waitingOnHuman)) ||
+          res.observation?.agentWait
         )
+        const isTerminalState =
+          workerState === 'succeeded' ||
+          workerState === 'failed' ||
+          workerState === 'stopped' ||
+          dispatchStatus === 'completed' ||
+          dispatchStatus === 'failed' ||
+          workerOutcome === 'succeeded' ||
+          workerOutcome === 'failed' ||
+          workerLiveness === 'exited'
         if (workerWaitingOnHuman) workerLiveState = 'waiting'
-        else if (workerState === 'succeeded' || workerState === 'failed' || workerState === 'stopped' || workerLiveness === 'exited') workerLiveState = 'done'
-        else if (workerState === 'running' || workerState === 'ready' || workerState === 'starting' || workerLiveness === 'live') workerLiveState = 'working'
+        else if (isTerminalState) workerLiveState = 'done'
+        else if (
+          workerState === 'running' ||
+          workerState === 'ready' ||
+          workerState === 'starting' ||
+          dispatchStatus === 'dispatched' ||
+          workerLiveness === 'live'
+        ) {
+          workerLiveState = 'working'
+        }
       }
     } catch { /* ignore */ }
   }
 
   const inboxMsgs = inboxRaw ? extractFederatedInboxMessages(inboxRaw) : []
   const taskNotes = taskListRaw ? extractFederatedTaskNotes(taskListRaw) : []
-  // Also collect any REVIEWDOCK_PROGRESS notes sent as status messages in inbox
-  for (const m of inboxMsgs) {
-    if (m.body && m.body.includes('REVIEWDOCK_PROGRESS:')) taskNotes.push(m.body)
+  if (dispatchProgressNote) {
+    taskNotes.push(dispatchProgressNote)
+  }
+  // Also collect any REVIEWDOCK_PROGRESS notes sent as status messages in inbox (oldest -> newest so latest wins)
+  const sortedProgressMsgs = [...inboxMsgs]
+    .filter(m => Boolean(m.body && m.body.includes('REVIEWDOCK_PROGRESS:')))
+    .sort((a, b) => {
+      if (a.sequence !== undefined && b.sequence !== undefined) return a.sequence - b.sequence
+      if (a.createdAt !== undefined && b.createdAt !== undefined) return a.createdAt - b.createdAt
+      return 0
+    })
+  for (const m of sortedProgressMsgs) {
+    if (m.body) taskNotes.push(m.body)
   }
 
-  // Pick the latest worker_done message matching this coordinator dispatch (if dispatchId present) or any worker_done on this run.
-  const matchingDone = [...inboxMsgs]
-    .reverse()
-    .find(m =>
-      m.type === 'worker_done' &&
-      (!coordDispatch || !m.dispatchId || m.dispatchId === coordDispatch)
-    )
+  // Pick the NEWEST worker_done / escalation matching this coordinator dispatch (highest sequence / latest createdAt).
+  const matchingDone = pickNewestMatchingInboxMessage(inboxMsgs, 'worker_done', coordDispatch)
   const matchingEscalation = !matchingDone
-    ? [...inboxMsgs]
-        .reverse()
-        .find(m =>
-          m.type === 'escalation' &&
-          (!coordDispatch || !m.dispatchId || m.dispatchId === coordDispatch)
-        )
+    ? pickNewestMatchingInboxMessage(inboxMsgs, 'escalation', coordDispatch)
     : undefined
 
   const nowMs = Date.now()
@@ -3390,7 +3495,7 @@ async function probeRemoteFederatedRun(run: Run, customExec?: Execute): Promise<
           summarize(disk)
           return true
         }
-        materializeRemoteFederatedBundle(disk, run.reportDir, matchingDone.body || '', 'en', nowMs)
+        materializeRemoteFederatedBundle(disk, run.reportDir, matchingDone.body || '', uiLocale, nowMs)
         return true
       })
       return updated
@@ -3405,6 +3510,10 @@ async function probeRemoteFederatedRun(run: Run, customExec?: Execute): Promise<
     workerState === 'failed' ||
     workerState === 'stopped' ||
     workerState === 'succeeded' ||
+    dispatchStatus === 'completed' ||
+    dispatchStatus === 'failed' ||
+    workerOutcome === 'succeeded' ||
+    workerOutcome === 'failed' ||
     workerLiveness === 'exited'
   )
   if (workerExited) {
@@ -3470,10 +3579,15 @@ async function probeRemoteFederatedRun(run: Run, customExec?: Execute): Promise<
   return run
 }
 
-export async function probeRunLiveStates(run: Run | null, customExec?: Execute): Promise<Run | null> {
+export async function probeRunLiveStates(
+  run: Run | null,
+  customExec?: Execute,
+  options?: { uiLocale?: SupportedUiLocale | string }
+): Promise<Run | null> {
   if (!run) return null
   if (run.executionMode === 'paired-remote-federated' && !run.clientRequestId.startsWith('external-')) {
-    return probeRemoteFederatedRun(run, customExec)
+    const resolvedLocale: SupportedUiLocale = options?.uiLocale ? normalizeUiLocale(options.uiLocale) : 'en'
+    return probeRemoteFederatedRun(run, customExec, resolvedLocale)
   }
   const activeItems = run.launched.filter(x => x.status === 'accepted' && x.stage !== 'reportReady')
   const activePlan = isFixPlanConfirmationPendingOrActive(run) ? run.fixPlanConfirmation : null

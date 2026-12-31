@@ -150,6 +150,7 @@ import {
 } from './ledger'
 import { clearRoundIndexCache, freezePriorRoundSnapshot } from './round-history'
 import {
+  buildRemoteScopeToken,
   computeRemoteCapabilities,
   createPairedRemoteTargetRuntime,
   extractEnvironmentIdFromHostId,
@@ -2731,13 +2732,26 @@ function parseRemoteWorkerStartOutput(raw: string): {
   }
 }
 
-function summarizeLedgerForRemoteContinuation(ledger: CrFindingsLedger | null | undefined): string | undefined {
+export function summarizeLedgerForRemoteContinuation(ledger: CrFindingsLedger | null | undefined): string | undefined {
   if (!ledger || !Array.isArray(ledger.entries) || ledger.entries.length === 0) return undefined
   const lines = ledger.entries.slice(0, 25).map((e) => {
     const loc = e.file ? `${e.file}${e.line ? `:${e.line}` : ''}` : 'general'
-    const userDecision = e.userDecision?.action ? ` [user:${e.userDecision.action}]` : ''
-    const leadDecision = e.leadDecision?.decision ? ` [lead:${e.leadDecision.decision}]` : ''
-    return `- ${e.issueId} (${e.severity}, ${e.status}${userDecision}${leadDecision}) ${loc}: ${e.title}`
+    const tags: string[] = [
+      e.severity,
+      `validity=${e.validity}`,
+      `disposition=${e.disposition}`,
+      `verification=${e.verification}`
+    ]
+    if (e.validityActor === 'user' || e.dispositionActor === 'user') {
+      const userParts: string[] = []
+      if (e.validityActor === 'user') userParts.push(`validity:${e.validity}`)
+      if (e.dispositionActor === 'user') userParts.push(`disposition:${e.disposition}`)
+      tags.push(`user:${userParts.join(',')}`)
+    }
+    if (typeof e.leadDecision === 'string' && e.leadDecision.trim()) {
+      tags.push(`lead:${e.leadDecision.trim()}`)
+    }
+    return `- ${e.issueId} (${tags.join(', ')}) ${loc}: ${e.title}`
   })
   return lines.join('\n')
 }
@@ -2984,19 +2998,26 @@ export function runMultiAgentReview(options: StartOptions): Run {
     (isPairedRemote && targetRuntime?.kind === 'paired-remote'
       ? {
           preview: {
-            requestedScope: scopeMode,
-            effectiveMode: scopeMode === 'conversation' ? ('conversation' as const) : ('remote' as const),
-            isGit: true,
-            hasUncommitted: false,
-            hasBranchCommits: false,
+            requestedMode: scopeMode,
+            reviewMode,
+            effectiveMode: isBotHomeOnly
+              ? ('non-git' as const)
+              : scopeMode === 'conversation'
+                ? ('conversation' as const)
+                : ('remote' as const),
+            isGit: !isBotHomeOnly,
             uncommittedCount: 0,
-            branchCommitCount: 0,
-            summary: `Remote host (${targetRuntime.environmentName}) — git scope resolved on remote host at launch`,
-            scopeToken: `remote:${targetRuntime.hostId}:${scopeMode}:${reviewMode}`,
+            summary: isBotHomeOnly
+              ? `Remote Bot Home (${targetRuntime.environmentName}) — strictly read-only`
+              : `Remote host (${targetRuntime.environmentName}) — git scope resolved on remote host at launch`,
+            scopeToken: buildRemoteScopeToken(targetRuntime.hostId, scopeMode, reviewMode),
+            isRemoteUnprobed: true,
             targetRuntime,
             remoteCapabilities: computeRemoteCapabilities(targetRuntime)
           },
-          promptText: `Remote host (${targetRuntime.environmentName}) — resolve ${scopeMode} scope natively on remote host.`
+          promptText: isBotHomeOnly
+            ? `Remote Bot Home (${targetRuntime.environmentName}) — strictly read-only conversation review.`
+            : `Remote host (${targetRuntime.environmentName}) — resolve ${scopeMode} scope natively on remote host.`
         }
       : resolveGitScope(resolvedWorkspacePath, handoffContext ? 'uncommitted' : scopeMode, w.workspaceId, reviewMode, { isBotHomeOnly }))
   if (!isPairedRemote && !handoffContext && !isArchitecture && !isBotHomeOnly && scopeMode === 'last-commit' && resolvedScope.preview.effectiveMode === 'empty') {

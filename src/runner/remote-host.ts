@@ -265,6 +265,14 @@ export function validateRemoteRelativePath(rawInput: unknown): ValidateRemoteRel
   return { ok: true, relPath }
 }
 
+export function buildRemoteScopeToken(
+  hostId: string,
+  requestedScope: string,
+  requestedMode: string
+): string {
+  return `remote:${hostId.trim()}:${requestedScope.trim()}:${requestedMode.trim()}`
+}
+
 export function buildPairedRemoteWorkspaceKey(
   hostId: string,
   rawPath: string,

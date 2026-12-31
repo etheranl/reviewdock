@@ -9409,4 +9409,193 @@ test('real Chromium Item #132: paired remote host badge, unavailable agent gatin
   runPanelInChromium(t, buildScenario(264, 'dark'), { width: 264, height: 528 })
 })
 
+test('real Chromium Item #134: paired remote scopeToken enables Start CTA with non-warn remote scope text and Retry/Continue respect remoteOffline & unavailable reviewer guards', (t?: ChromiumTestContext) => {
+  const buildScenario = (expectedWidth: number) => `<script>
+      const q = sel => document.querySelector(sel);
+      const tick = () => new Promise(r => setTimeout(r, 40));
+      const check = (cond, msg) => { if (!cond) errors.push(msg); };
+      const origReq = window.orca.plugin.request;
+      window.orca.plugin.request = function(method, input) {
+        calls.push({ method, input });
+        if (method === 'cr.getScopePreview') {
+          const isRemote = fixture.targetRuntime && fixture.targetRuntime.kind === 'paired-remote';
+          if (isRemote) {
+            const scope = (input && input.scope) || fixture.config.reviewPolicy.reviewScope || 'auto';
+            const mode = (input && input.mode) || fixture.config.reviewMode || 'code';
+            return Promise.resolve({
+              scopeToken: 'remote:' + fixture.targetRuntime.hostId + ':' + scope + ':' + mode,
+              reviewMode: mode,
+              requestedMode: scope,
+              effectiveMode: scope === 'conversation' ? 'conversation' : 'remote',
+              isGit: true,
+              branch: 'main',
+              uncommittedCount: 0,
+              summary: 'Remote host (remote-win-box) — git scope resolved on remote host at launch',
+              isRemoteUnprobed: true,
+              workspaceKey: fixture.workspaceProfile.workspaceKey,
+              targetWorkspaceId: fixture.focusedWorkspace.workspaceId,
+              targetRuntime: copy(fixture.targetRuntime),
+              remoteCapabilities: copy(fixture.remoteCapabilities)
+            });
+          }
+        }
+        return origReq(method, input);
+      };
+      async function scenario() {
+        await tick();
+        const remoteRt = {
+          kind: 'paired-remote',
+          hostId: 'runtime:env-win-01',
+          environmentId: 'env-win-01',
+          environmentName: 'remote-win-box',
+          hostPlatform: 'win32',
+          remoteReviewDockInstalled: true
+        };
+        const remoteCaps = {
+          scopePreview: false,
+          designDocScan: false,
+          patchUndo: false,
+          remoteHooksAvailable: true
+        };
+        fixture.targetRuntime = copy(remoteRt);
+        fixture.remoteCapabilities = copy(remoteCaps);
+        fixture.focusedWorkspace = {
+          isBotWorkspace: false,
+          workspaceId: 'repo-win-1::D:/sample-app',
+          name: 'sample-app',
+          path: 'D:/sample-app',
+          branch: 'main',
+          hostId: 'runtime:env-win-01',
+          targetRuntime: copy(remoteRt),
+          remoteCapabilities: copy(remoteCaps)
+        };
+        fixture.workspaceProfile = {
+          workspaceKey: 'runtime:env-win-01::d:\\\\sample-app',
+          displayName: 'sample-app',
+          source: 'workspace',
+          hasOverride: true,
+          focus: ''
+        };
+        fixture.catalog.installedAgents = { codex: true, antigravity: true, claude: false, devin: false, cursor: false };
+        fixture.config.reviewers = ['codex', 'antigravity'];
+        fixture.config.defaultAgent = 'codex';
+        fixture.config.reviewPolicy.reviewScope = 'auto';
+        fixture.config.reviewPolicy.autoFixAndReReview = true;
+        fixture.config.reviewPolicy.fixWithReviewer = false;
+        fixture.revision += 1;
+        events['cr.stateChanged'](copy(fixture));
+        await tick();
+        await tick();
+
+        // 1. Start Review button MUST be enabled when remote scopeToken is returned & reviewers are installed
+        const startBtn = q('[data-primary-cta="start-review"]');
+        check(Boolean(startBtn), 'Start CTA must exist on paired remote workspace');
+        check(startBtn && startBtn.disabled === false, 'Start CTA must be ENABLED when remote cr.getScopePreview returns scopeToken');
+        const scopeMeta = q('.v3-scope-meta');
+        check(Boolean(scopeMeta) && !scopeMeta.classList.contains('is-warn'), 'Remote scope preview must render without warn class');
+        check((scopeMeta && scopeMeta.textContent || '').includes('remote-win-box'), 'Remote scope preview must name the paired host');
+
+        // Click Start CTA -> dispatches cr.runReview with exact remote scopeToken
+        startBtn.click();
+        await tick();
+        const launchCall = calls.filter(c => c.method === 'cr.runReview').at(-1);
+        check(Boolean(launchCall && launchCall.input && launchCall.input.expectedScopeToken === 'remote:runtime:env-win-01:auto:code'), 'Clicking Start CTA must send matching expectedScopeToken');
+        const activeReqId = (launchCall && launchCall.input && launchCall.input.clientRequestId) || 'req-rem-retry-1';
+
+        // 2. Retry view: unavailable selected reviewer or remoteOffline MUST disable Retry CTA with tooltip
+        const retryRun = {
+          runId: '20261231T060000Z-rem-retry',
+          revision: 2,
+          clientRequestId: activeReqId,
+          round: 1,
+          maxRounds: 3,
+          startedAt: Date.now() - 5000,
+          completedAt: Date.now(),
+          reportDir: '/tmp/cr-reports/sample-app/20261231T060000Z-rem-retry',
+          project: 'sample-app',
+          workspacePath: 'D:/sample-app',
+          workspaceId: 'repo-win-1::D:/sample-app',
+          hostId: 'runtime:env-win-01',
+          targetRuntime: copy(remoteRt),
+          executionMode: 'paired-remote-federated',
+          kind: 'worktree',
+          branch: 'main',
+          focus: '',
+          reviewMode: 'code',
+          reviewScope: 'auto',
+          scopeToken: 'remote:runtime:env-win-01:auto:code',
+          dispatchMode: 'orchestrated',
+          dispatchSettled: true,
+          ownerPid: 1,
+          allowPassAtMaxRoundsWithoutMediumOrHigh: true,
+          autoFixAndReReview: true,
+          fixWithReviewer: false,
+          selectionSource: 'configured',
+          authorizedSubstitutes: [],
+          expected: ['codex', 'antigravity'],
+          actual: ['codex'],
+          failed: ['antigravity'],
+          reportsComplete: false,
+          gate: { verdict: 'INCOMPLETE', reason: 'incomplete', high: 0, medium: 0, low: 0, info: 0, blocking: 0, advisory: 0, total: 0, parsedCount: 1, coverageStatus: 'notApplicable', reportsComplete: false, anyBlockedVerdict: false, needsNextRound: false, nextRound: 1, canAutoPass: false },
+          launched: [
+            { agent: 'codex', status: 'accepted', stage: 'reportReady', requested: {}, effective: {}, findings: { parsed: true, verdict: 'pass', high: 0, medium: 0, low: 0, info: 0, blocking: 0, total: 0 } },
+            { agent: 'antigravity', status: 'failed', stage: 'cliExited', requested: {}, effective: {}, error: 'Remote timeout' }
+          ]
+        };
+        if (pending['cr.runReview']) pending['cr.runReview'].ok(copy(retryRun));
+        await tick();
+        await tick();
+        check(Boolean(q('[data-view-card="retry"]')), 'INCOMPLETE remote run must render Retry view');
+        const retryEnabledBtn = q('[data-action="run-review"]');
+        check(Boolean(retryEnabledBtn) && retryEnabledBtn.disabled === false, 'Retry CTA must be enabled when remote host is online & reviewers installed');
+
+        // Select unavailable agent claude -> Retry CTA disables with tooltip
+        fixture.config.reviewers = ['codex', 'claude'];
+        fixture.revision += 1;
+        events['cr.stateChanged'](copy(fixture));
+        await tick();
+        const retryBlockedBtn = q('[data-action="run-review"]');
+        check(Boolean(retryBlockedBtn) && retryBlockedBtn.disabled === true, 'Retry CTA must be disabled when selected reviewer is unavailable on remote host');
+        check((retryBlockedBtn && retryBlockedBtn.title || '').includes('claude'), 'Retry CTA disabled tooltip must name unavailable reviewer');
+
+        // 3. Continuable view: unavailable reviewer & remoteOffline MUST disable Continue Fix and Re-review CTAs
+        fixture.config.reviewers = ['codex', 'antigravity'];
+        fixture.revision += 1;
+        events['cr.stateChanged'](copy(fixture));
+        await tick();
+        const blockedRun = copy(retryRun);
+        blockedRun.runId = '20261231T060100Z-rem-cont';
+        blockedRun.previousRunId = retryRun.runId;
+        blockedRun.revision = 3;
+        blockedRun.failed = [];
+        blockedRun.actual = ['codex', 'antigravity'];
+        blockedRun.reportsComplete = true;
+        blockedRun.canContinueFixAndReReview = true;
+        blockedRun.canContinueNextRound = true;
+        blockedRun.continueFixEligibility = { eligible: true, nextRound: 2, nextMaxRounds: 4, remainingHigh: 1, remainingMedium: 0 };
+        blockedRun.continueNextRoundEligibility = { eligible: true, nextRound: 2, nextMaxRounds: 4 };
+        blockedRun.gate = { verdict: 'BLOCKED', reason: 'blockingFindings', high: 1, medium: 0, low: 0, info: 0, blocking: 1, advisory: 0, total: 1, parsedCount: 2, coverageStatus: 'notApplicable', reportsComplete: true, anyBlockedVerdict: true, needsNextRound: true, nextRound: 2, canAutoPass: false };
+        blockedRun.launched[1] = { agent: 'antigravity', status: 'accepted', stage: 'reportReady', requested: {}, effective: {}, findings: { parsed: true, verdict: 'blocked', high: 1, medium: 0, low: 0, info: 0, blocking: 1, total: 1 } };
+        events['cr.runChanged'](copy(blockedRun));
+        await tick();
+        check(q('[data-primary-cta="continue-fix"]')?.disabled === false, 'Continue Fix CTA must be enabled when remote online & reviewers installed');
+
+        // Offline error disables Continue Fix & Re-review
+        fixture.remoteError = { code: 'offline', hostId: 'runtime:env-win-01', environmentId: 'env-win-01', environmentName: 'remote-win-box', message: 'Offline' };
+        fixture.revision += 1;
+        events['cr.stateChanged'](copy(fixture));
+        await tick();
+        check(q('[data-primary-cta="continue-fix"]')?.disabled === true, 'Continue Fix CTA must be disabled while remote host is offline');
+        check(q('[data-action="continue-next-round"]')?.disabled === true, 'Re-review Only CTA must be disabled while remote host is offline');
+        check((q('[data-primary-cta="continue-fix"]')?.title || '').includes('remote-win-box'), 'Continue Fix disabled tooltip must explain remote offline');
+        check(document.documentElement.scrollWidth <= ${expectedWidth}, 'Zero horizontal overflow at ${expectedWidth}px: ' + document.documentElement.scrollWidth);
+
+        if (errors.length > 0) throw Error(errors.join('|'));
+      }
+      scenario().then(() => parent.postMessage('通过', '*'), e => parent.postMessage(e.message + ' ' + e.stack, '*'));
+    </script>`
+
+  runPanelInChromium(t, buildScenario(330), { width: 330, height: 660 })
+})
+
 

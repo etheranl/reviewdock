@@ -17,7 +17,7 @@ export {
 } from './runner/paths'
 
 export {
-  buildPairedRemoteWorkspaceKey, computeRemoteCapabilities, createLocalTargetRuntime,
+  buildPairedRemoteWorkspaceKey, buildRemoteScopeToken, computeRemoteCapabilities, createLocalTargetRuntime,
   createPairedRemoteTargetRuntime, envArgsForTarget, extractEnvironmentIdFromHostId,
   isHostNamespacedWorkspaceKey, isNonLocalHostId, isPairedRemoteHostId,
   normalizeRemoteWorkspacePath, normalizeTargetHostPlatform, remoteWorkspaceBaseName,
@@ -129,7 +129,7 @@ export {
 
 export {
   continueFixAndReReview, continueNextRound, detectFocusedConversationForWorkspace, getActiveCodexLaunchSlots, getActiveDevinLaunchSlots,
-  hasActiveReviewForAgent, MAX_OWNER_NOTE_BYTES, normalizeOwnerContinueNote, runMultiAgentReview, selectWorkspace, verifyWorkspace,
+  hasActiveReviewForAgent, MAX_OWNER_NOTE_BYTES, normalizeOwnerContinueNote, runMultiAgentReview, selectWorkspace, summarizeLedgerForRemoteContinuation, verifyWorkspace,
   type ActiveCodexLaunchSlots, type ActiveCodexSlotEntry, type ActiveDevinLaunchSlots, type ActiveDevinSlotEntry,
   type ContinueFixOptions, type ContinueNextRoundOptions
 } from './runner/dispatch'

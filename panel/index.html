@@ -17107,6 +17107,11 @@
           var remoteRtForCta = getPairedRemoteRuntime(snap)
           var unavailSelected = getUnavailableSelectedReviewers(snap)
           var remoteOffline = Boolean(snap && snap.remoteError)
+          var scopeNotReadyTitle = !scopeReady
+            ? (state.scopeError
+                ? (typeof state.scopeError === 'string' ? state.scopeError : T(state.scopeError.key))
+                : T('scopeReadFailed'))
+            : ''
           var launchBtnTitle = reviewers.length === 0
             ? T('selectReviewerHint')
             : remoteOffline
@@ -17116,7 +17121,7 @@
                     host: remoteRtForCta.environmentName || remoteRtForCta.environmentId,
                     agents: unavailSelected.join(', ')
                   })
-                : ''
+                : scopeNotReadyTitle
           var launchBtnAria = isStartRound
             ? launchBtnLabel + ' (' + reviewers.length + ')'
             : ''
@@ -18046,7 +18051,19 @@
           var plan = snap ? resolveDisplayedFixPlan(snap) : { executor: 'none', reason: 'policy-off' }
           var blockedByReviewers = !isSignOffView && noReviewers
           var blockedByNonGit = kind === 'fix' && plan.reason === 'non-git'
-          var disabled = Boolean(busy || tooLong || blockedByReviewers || blockedByNonGit)
+          var remoteOffline = Boolean(snap && snap.remoteError)
+          var unavailSelected = getUnavailableSelectedReviewers(snap)
+          var blockedByRemote = Boolean(remoteOffline || unavailSelected.length > 0)
+          var remoteRt = getPairedRemoteRuntime(snap)
+          var remoteBlockTitle = remoteOffline
+            ? T('remoteOfflineTitle', { name: (snap.remoteError && (snap.remoteError.environmentName || snap.remoteError.environmentId)) || 'remote' })
+            : unavailSelected.length > 0 && remoteRt
+              ? T('remoteStartBlockedUnavailable', {
+                  host: remoteRt.environmentName || remoteRt.environmentId,
+                  agents: unavailSelected.join(', ')
+                })
+              : ''
+          var disabled = Boolean(busy || tooLong || blockedByReviewers || blockedByNonGit || blockedByRemote)
           return {
             disabled: disabled,
             busy: busy,
@@ -18054,7 +18071,10 @@
             noteBytes: noteBytes,
             errMsg: errMsg,
             noReviewers: blockedByReviewers,
-            nonGit: blockedByNonGit
+            nonGit: blockedByNonGit,
+            remoteOffline: remoteOffline,
+            unavailSelected: unavailSelected,
+            remoteBlockTitle: remoteBlockTitle
           }
         }
 
@@ -18918,13 +18938,13 @@
             var leftHtml = '<div class="rd-footer-secondary-group">' + renderNewReviewBtnHtml(newReviewDisabled) + '</div>'
             var rightHtml = ''
             if (continueMode.kind === 'fix-and-rereview') {
-              var fixTip = T('continueFixTip', {
+              var fixTip = fixElig.remoteBlockTitle || T('continueFixTip', {
                 next: continueMode.nextRound,
                 max: continueMode.nextMaxRounds,
                 h: continueMode.remainingHigh,
                 m: continueMode.remainingMedium
               })
-              var reReviewTip = T('reReviewOnlyTip', { next: continueMode.nextRound })
+              var reReviewTip = roElig.remoteBlockTitle || T('reReviewOnlyTip', { next: continueMode.nextRound })
               var reReviewBtnHtml = continueMode.canReReviewOnly
                 ? '<button type="button" class="launch-secondary-btn is-accent" data-action="continue-next-round" data-run-id="' +
                   esc(continueMode.runId) +
@@ -18959,7 +18979,7 @@
                 '</span></button>' +
                 '</div>'
             } else {
-              var roTip = T('continueNextRoundTip', { next: continueMode.nextRound })
+              var roTip = roElig.remoteBlockTitle || T('continueNextRoundTip', { next: continueMode.nextRound })
               rightHtml =
                 '<div class="rd-footer-right-group">' +
                 '<button type="button" class="launch-primary-btn" data-action="continue-next-round" data-primary-cta="continue-next" data-run-id="' +
@@ -19008,7 +19028,27 @@
                   lr.leadConfirmation.phase !== 'confirmed')
             )
             var baselineChanged = Boolean(retryPreview && retryPreview.fallbackReason === 'baseline-changed')
-            var primaryDisabled = Boolean(isFooterMutationBusy() || retryReviewers.length === 0 || !scopeReady)
+            var retryRemoteRt = getPairedRemoteRuntime(snap)
+            var retryUnavail = getUnavailableSelectedReviewers(snap)
+            var retryRemoteOffline = Boolean(snap && snap.remoteError)
+            var retryBlockTitle = retryReviewers.length === 0
+              ? T('selectReviewerHint')
+              : retryRemoteOffline
+                ? T('remoteOfflineTitle', { name: (snap.remoteError && (snap.remoteError.environmentName || snap.remoteError.environmentId)) || 'remote' })
+                : retryUnavail.length > 0 && retryRemoteRt
+                  ? T('remoteStartBlockedUnavailable', {
+                      host: retryRemoteRt.environmentName || retryRemoteRt.environmentId,
+                      agents: retryUnavail.join(', ')
+                    })
+                  : ''
+            var retryBlockTitleAttr = retryBlockTitle ? ' title="' + esc(retryBlockTitle) + '"' : ''
+            var primaryDisabled = Boolean(
+              isFooterMutationBusy() ||
+                retryReviewers.length === 0 ||
+                retryRemoteOffline ||
+                retryUnavail.length > 0 ||
+                !scopeReady
+            )
             var retryNewDisabled = isFooterMutationBusy()
             var retryPrimaryBtnHtml = ''
             var retrySecondaryGroupHtml = ''
@@ -19016,13 +19056,14 @@
               var primaryLabel = isZeroRerun
                 ? (leadStillNeeded ? T('v3RetryBtnFinishLead') : T('v3RetryBtnUseReports'))
                 : T('v3RetryBtnMissing', { n: rerunCount })
-              var primaryTitleAttr = isZeroRerun && leadStillNeeded
+              var primaryTitleAttr = retryBlockTitleAttr || (isZeroRerun && leadStillNeeded
                 ? ' title="' + esc(T('v3RetryBtnFinishLeadTip')) + '" aria-label="' + esc(T('v3RetryBtnFinishLeadTip')) + '"'
-                : ''
+                : '')
               retrySecondaryGroupHtml =
                 '<div class="rd-footer-secondary-group">' +
                 renderNewReviewBtnHtml(retryNewDisabled) +
                 '<button type="button" class="launch-secondary-btn" data-action="retry-all-review"' +
+                retryBlockTitleAttr +
                 (primaryDisabled ? ' disabled' : '') +
                 '><span>' +
                 esc(T('v3RetryBtnAll')) +
@@ -19040,6 +19081,7 @@
               retrySecondaryGroupHtml =
                 '<div class="rd-footer-secondary-group">' +
                 '<button type="button" class="launch-secondary-btn" data-action="run-review"' +
+                retryBlockTitleAttr +
                 (primaryDisabled ? ' disabled' : '') +
                 '><span>' +
                 esc(T('v3RetryBtnAll')) +
@@ -19060,6 +19102,7 @@
                 '</div>'
               retryPrimaryBtnHtml =
                 '<button type="button" class="launch-primary-btn" data-action="run-review"' +
+                retryBlockTitleAttr +
                 (primaryDisabled ? ' disabled' : '') +
                 '><span>' +
                 esc(T('retryRound', { r: ov.round, n: retryReviewers.length })) +
@@ -19104,7 +19147,7 @@
                 '" data-round="' +
                 esc(ov.round) +
                 '" title="' +
-                esc(T('continueNextRoundTip', { next: nextRound })) +
+                esc(soContElig.remoteBlockTitle || T('continueNextRoundTip', { next: nextRound })) +
                 '"' +
                 (soContElig.disabled ? ' disabled' : '') +
                 '><span>' +

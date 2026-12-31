@@ -255,7 +255,7 @@ export type CrScopePreview = {
   scopeToken?: string
   reviewMode?: ReviewMode
   requestedMode: ReviewScopeMode
-  effectiveMode: 'uncommitted' | 'branch' | 'last-commit' | 'full-repo' | 'non-git' | 'architecture-baseline' | 'conversation' | 'empty'
+  effectiveMode: 'uncommitted' | 'branch' | 'last-commit' | 'full-repo' | 'non-git' | 'architecture-baseline' | 'conversation' | 'empty' | 'remote'
   isGit: boolean
   branch?: string
   baseline?: string
@@ -826,6 +826,10 @@ export type CrFindingsLedger = {
   missingVerificationSlots?: ReviewerSlotId[]
   missingVerificationIssueIds?: string[]
   proposerFixQueue?: ProposerFixQueueEntry[]
+  /** Present when an oversized ledger was compacted for panel IPC transport (disk ledger remains complete) */
+  truncatedForTransport?: boolean
+  /** Original total entry count before transport compaction */
+  totalEntryCount?: number
   entries: LedgerFindingEntry[]
 }
 
