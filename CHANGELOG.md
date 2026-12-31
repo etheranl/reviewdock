@@ -2,6 +2,22 @@
 
 All notable changes to **ReviewDock** are documented in this file.
 
+## [2.3.1] - 2026-12-31
+
+### Fixed
+- **Paired Remote Launch & Scope Preview**:
+  - Returned matching `scopeToken` via the shared `buildRemoteScopeToken` helper and set non-conversation `effectiveMode` to `'remote'` in paired-remote `cr.getScopePreview`, unblocking the **Start Review** button and eliminating false clean-tree warnings.
+  - Respected `botOwned: true` on remote Bot Home workspaces to keep them strictly read-only.
+- **Paired Remote Federation CLI Reconciliation**:
+  - Parsed JSON-stringified `payload` fields (`outcome`, `dispatchId`, `taskId`) and selected the newest message by highest `sequence` from `orca orchestration inbox --full --json`.
+  - Passed `--full` to `orca orchestration worker-show` to read live `dispatch.progressNote` (`REVIEWDOCK_PROGRESS:...`) progress updates, guided remote coordinator specs to preserve preamble `--from` / `--task-id` / `--dispatch-id` delivery flags, fixed `summarizeLedgerForRemoteContinuation` field mapping, propagated `uiLocale` into remote bundle summaries, and aligned **Retry** / **Continue** remote-offline and unavailable-reviewer guards.
+- **Large-Run Panel Push Transport Guard**:
+  - Added non-mutating `projectRunForPanelTransport` IPC projection (stripping unused `findingsLedger.entries[].history` and capping oversized payload strings/entries strictly in-flight without modifying disk files) to prevent `orca.panels.post("cr.runChanged")` drops over the 256 KiB host limit.
+
+### Changed
+- **Release Metadata & 11-Locale Documentation Parity**:
+  - Bumped `orca-plugin.json` to `v2.3.1` (retaining the exact **5 minimal capabilities**, **3 commands**, `"whenHidden": "keep"`, and `"engines": { "orca": ">=1.4.291" }` — zero re-consent required) and updated version-pinned `/cr` skill URLs and changelog links across `README.md` and all 10 localized `docs/README.*.md` guides to `v2.3.1`.
+
 ## [2.3.0] - 2026-12-29
 
 ### Added
